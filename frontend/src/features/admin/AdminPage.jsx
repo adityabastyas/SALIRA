@@ -1899,7 +1899,8 @@ export default function AdminPage() {
             <ul className="admin-history-list">
               {shopProducts.map((p) => (
                 <li key={p.id} className="admin-history-row">
-                  <div>
+                  {p.image_url ? <img src={p.image_url} alt="" className="admin-shop-thumb" /> : <span className="admin-shop-thumb admin-shop-thumb--placeholder">{p.name.charAt(0)}</span>}
+                  <div style={{ flex: 1 }}>
                     <strong>{p.name} · {formatYen(p.price)}</strong>
                     <p className="admin-muted admin-small">{p.category} · Stok {p.stock === -1 ? 'tidak dilacak' : p.stock} · {p.is_active ? 'Aktif' : 'Nonaktif'}</p>
                   </div>

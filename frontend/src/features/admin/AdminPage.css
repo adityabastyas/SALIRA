@@ -451,3 +451,5 @@
 .admin-history-row { display:flex; justify-content:space-between; gap:14px; align-items:flex-start; background:#fffdf8; border:1px solid #e3cfb4; border-radius:16px; padding:14px; box-shadow:0 6px 18px rgba(74,36,23,.10); }
 .admin-history-row strong { font-size:1.02rem; }
 .admin-history-row .admin-button--danger { flex:0 0 auto; font-weight:800; }
+.admin-shop-thumb { width:84px; height:84px; object-fit:cover; border-radius:14px; flex:0 0 auto; }
+.admin-shop-thumb--placeholder { display:grid; place-items:center; background:#f7ead9; color:#8b1e24; font-size:34px; font-weight:900; }
