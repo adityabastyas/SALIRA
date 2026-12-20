@@ -535,3 +535,7 @@ export function setMaintenanceMode(on) {
     body: JSON.stringify({ maintenance_mode: on }),
   })
 }
+
+export function getHistoryDetail(paymentId) {
+  return staffRequest(`/api/history/${paymentId}/detail`)
+}

@@ -15,6 +15,7 @@ import {
   createTable,
   createUser,
   deleteHistoryItem,
+  getHistoryDetail,
   deleteHistoryRange,
   deleteMenu,
   deleteTable,
@@ -105,6 +106,7 @@ export default function AdminPage() {
   const shopPhotoInputRef = useRef(null)
   const [shopPopup, setShopPopup] = useState('')
   const [shopPhotoKey, setShopPhotoKey] = useState(0)
+  const [historyOpen, setHistoryOpen] = useState({})
   const [shopBusy, setShopBusy] = useState(false)
   const [tables, setTables] = useState([])
   const [categories, setCategories] = useState([])
@@ -2011,11 +2013,23 @@ export default function AdminPage() {
                   <li key={row.payment_id} className="admin-history-row">
                     <div>
                       <strong>
-                        {row.bill_code} · {row.source === 'toko' ? 'Toko' : `Meja ${row.table_number}`} · {formatYen(row.total)}
+                        {row.bill_code} · {row.source === 'toko' ? 'Toko' : row.source === 'tabehodai' ? 'Tabehodai' : `Meja ${row.table_number}`} · {formatYen(row.total)}
                       </strong>
                       <p className="admin-muted admin-small">
                         Waktu bayar: {new Date(row.created_at).toLocaleString('id-ID')} · Kasir: {row.cashier || '-'} · Dibayar {formatYen(row.amount_paid)}, kembalian {formatYen(row.change_amount)} · Tax {row.tax_percent}%{row.tax_note ? ` · ${row.tax_note}` : ''}
                       </p>
+                      <button type="button" onClick={async () => {
+                        if (historyOpen[row.payment_id]) { setHistoryOpen((prev) => ({ ...prev, [row.payment_id]: null })); return }
+                        try { const d = await getHistoryDetail(row.payment_id); setHistoryOpen((prev) => ({ ...prev, [row.payment_id]: d.items })) }
+                        catch (err) { setHistoryOpen((prev) => ({ ...prev, [row.payment_id]: [{ name: err.message, qty: 0, price: 0, subtotal: 0 }] })) }
+                      }}>{historyOpen[row.payment_id] ? 'Tutup isi pesanan ▴' : 'Lihat isi pesanan ▾'}</button>
+                      {historyOpen[row.payment_id] && (
+                        <ul>
+                          {historyOpen[row.payment_id].map((it, i) => (
+                            <li key={i}>{it.name} x {it.qty} @ {formatYen(it.price)} = {formatYen(it.subtotal)}{it.note ? ` (${it.note})` : ''}</li>
+                          ))}
+                        </ul>
+                      )}
                     </div>
                     {row.source !== 'toko' && (
                       <button type="button" className="admin-button--danger" onClick={() => handleDeleteHistoryItem(row)}>

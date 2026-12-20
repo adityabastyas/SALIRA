@@ -166,6 +166,7 @@ func registerRoutes(mux *http.ServeMux, srv *handlers.Server) {
 	mux.HandleFunc("POST /api/bills/{bill_code}/pay", staff(srv.PayByBillCode))
 	mux.HandleFunc("POST /api/orders/{id}/pay", staff(srv.PayByOrder))
 	mux.HandleFunc("GET /api/history", staff(srv.History))
+	mux.HandleFunc("GET /api/history/{id}/detail", staff(srv.HistoryDetail))
 	mux.HandleFunc("DELETE /api/history/{id}", adminOnly(srv.DeleteHistoryItem))
 	mux.HandleFunc("DELETE /api/history", adminOnly(srv.DeleteHistoryRange))
 	mux.HandleFunc("POST /api/uploads", adminOnly(srv.UploadPhoto))

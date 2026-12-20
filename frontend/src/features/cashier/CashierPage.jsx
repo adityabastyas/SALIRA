@@ -18,6 +18,7 @@ import {
   getBillByCode,
   getCategories,
   getHistory,
+  getHistoryDetail,
   getMenu,
   getSettings,
   getTableBill,
@@ -206,6 +207,7 @@ export default function CashierPage() {
   // tombol ditekan; datanya diambil ulang dengan limit 500 supaya
   // batas 100 baris di layar tidak memotong rekap diam-diam.
   const [rekapLoading, setRekapLoading] = useState(null)
+  const [historyOpen, setHistoryOpen] = useState({})
   const [rekapMessage, setRekapMessage] = useState('')
 
   // Pesanan manual.
@@ -339,7 +341,13 @@ export default function CashierPage() {
         truncated,
       }
       if (kind === 'pdf') downloadRecapPdf(args)
-      else printRecap(args)
+      else if (kind === 'print-detail') {
+        const details = {}
+        for (const row of rows) {
+          try { details[row.payment_id] = (await getHistoryDetail(row.payment_id)).items } catch { details[row.payment_id] = [] }
+        }
+        printRecap({ ...args, details })
+      } else printRecap(args)
       if (truncated) {
         setRekapMessage(
           'Rekap terpotong pada 500 pembayaran terbaru untuk filter ini. Persempit periode atau filter meja untuk rekap yang lengkap.',
@@ -1864,6 +1872,13 @@ export default function CashierPage() {
               <button
                 type="button"
                 disabled={rekapLoading !== null}
+                onClick={() => handleRecap('print-detail')}
+              >
+                {rekapLoading === 'print-detail' ? 'Menyiapkan…' : 'Cetak rekap lengkap'}
+              </button>
+              <button
+                type="button"
+                disabled={rekapLoading !== null}
                 onClick={() => handleRecap('pdf')}
               >
                 {rekapLoading === 'pdf' ? 'Menyiapkan…' : 'Unduh PDF'}
@@ -1899,6 +1914,18 @@ export default function CashierPage() {
                   </span>
                   {row.tax_note && (
                     <span className="cashier-muted cashier-small">Catatan Tax: {row.tax_note}</span>
+                  )}
+                  <button type="button" onClick={async () => {
+                    if (historyOpen[row.payment_id]) { setHistoryOpen((prev) => ({ ...prev, [row.payment_id]: null })); return }
+                    try { const d = await getHistoryDetail(row.payment_id); setHistoryOpen((prev) => ({ ...prev, [row.payment_id]: d.items })) }
+                    catch (err) { setHistoryOpen((prev) => ({ ...prev, [row.payment_id]: [{ name: err.message, qty: 0, price: 0, subtotal: 0 }] })) }
+                  }}>{historyOpen[row.payment_id] ? 'Tutup isi pesanan ▴' : 'Lihat isi pesanan ▾'}</button>
+                  {historyOpen[row.payment_id] && (
+                    <ul className="cashier-cart-list">
+                      {historyOpen[row.payment_id].map((it, i) => (
+                        <li key={i} className="cashier-cart-line"><span>{it.name} x {it.qty} @ {formatYen(it.price)}{it.note ? ` (${it.note})` : ''}</span><strong>{formatYen(it.subtotal)}</strong></li>
+                      ))}
+                    </ul>
                   )}
                 </li>
               ))}

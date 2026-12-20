@@ -210,7 +210,7 @@ function enqueueRekapPrint(html) {
   return rekapPrintQueue
 }
 
-export function printRecap({ rows = [], period = '', printedBy = '-', truncated = false, printedAt } = {}) {
+export function printRecap({ rows = [], period = '', printedBy = '-', truncated = false, printedAt, details = null } = {}) {
   const recap = buildRecap(rows)
   const detailRows = rows
     .map(
@@ -224,7 +224,7 @@ export function printRecap({ rows = [], period = '', printedBy = '-', truncated 
         <td class="r">${formatYen(row.total)}</td>
         <td class="r">${formatYen(row.amount_paid)}</td>
         <td class="r">${formatYen(row.change_amount)}</td>
-      </tr>`,
+      </tr>${details && details[row.payment_id] ? `<tr><td colspan="9" style="padding-left:24px;color:#333">${details[row.payment_id].map((it) => `${escapeHtml(it.name)} x ${it.qty} @ ${formatYen(it.price)} = ${formatYen(it.subtotal)}`).join('<br>')}</td></tr>` : ''}`, 
     )
     .join('')
   const html = `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8">

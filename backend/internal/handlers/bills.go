@@ -499,3 +499,83 @@ func (s *Server) DeleteHistoryRange(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted, "total": total})
 }
+
+// GET /api/history/{id}/detail — staf. Isi pesanan satu baris
+// history: restoran, toko, atau tabehodai.
+func (s *Server) HistoryDetail(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "id history tidak valid")
+		return
+	}
+	type item struct {
+		Name     string `json:"name"`
+		Qty      int    `json:"qty"`
+		Price    int    `json:"price"`
+		Subtotal int    `json:"subtotal"`
+		Note     string `json:"note"`
+	}
+	items := []item{}
+	var rows interface{ Close() error }
+	_ = rows
+	if id <= -1000000 {
+		saleID := -1000000 - id
+		var people, price int
+		if err := s.DB.QueryRow("SELECT people, price_per_person FROM tabehodai_sales WHERE id = ?", saleID).Scan(&people, &price); err != nil {
+			writeError(w, http.StatusNotFound, "history tidak ditemukan")
+			return
+		}
+		items = append(items, item{Name: "Tabehodai 90 menit", Qty: people, Price: price, Subtotal: people * price})
+		rs, err := s.DB.Query("SELECT name, qty, price, subtotal FROM tabehodai_items WHERE sale_id = ? ORDER BY id", saleID)
+		if err == nil {
+			defer rs.Close()
+			for rs.Next() {
+				var it item
+				if rs.Scan(&it.Name, &it.Qty, &it.Price, &it.Subtotal) == nil {
+					items = append(items, it)
+				}
+			}
+		}
+	} else if id < 0 {
+		rs, err := s.DB.Query("SELECT name_snapshot, qty, price_snapshot, subtotal FROM shop_sale_items WHERE sale_id = ? ORDER BY id", -id)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "gagal membaca detail")
+			return
+		}
+		defer rs.Close()
+		for rs.Next() {
+			var it item
+			if rs.Scan(&it.Name, &it.Qty, &it.Price, &it.Subtotal) == nil {
+				items = append(items, it)
+			}
+		}
+		if len(items) == 0 {
+			writeError(w, http.StatusNotFound, "history tidak ditemukan")
+			return
+		}
+	} else {
+		rs, err := s.DB.Query(
+			`SELECT oi.name_snapshot, oi.qty, oi.price_snapshot, oi.subtotal, oi.note
+			 FROM payments p
+			 JOIN orders latest ON latest.id = p.order_id
+			 JOIN orders o ON o.table_id = latest.table_id AND o.paid_at = p.created_at
+			 JOIN order_items oi ON oi.order_id = o.id
+			 WHERE p.id = ? ORDER BY o.id, oi.id`, id)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "gagal membaca detail")
+			return
+		}
+		defer rs.Close()
+		for rs.Next() {
+			var it item
+			if rs.Scan(&it.Name, &it.Qty, &it.Price, &it.Subtotal, &it.Note) == nil {
+				items = append(items, it)
+			}
+		}
+		if len(items) == 0 {
+			writeError(w, http.StatusNotFound, "history tidak ditemukan")
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"payment_id": id, "items": items})
+}
