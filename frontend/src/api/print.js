@@ -67,7 +67,8 @@ function itemsRows(items) {
     .map((item) => {
       const variants = variantText(item)
       const note = item.note ? ` <span class="note">(catatan: ${escapeHtml(item.note)})</span>` : ''
-      return `<tr><td>${item.qty}× ${escapeHtml(item.name)}${variants ? ` <span class="note">(${escapeHtml(variants)})</span>` : ''}${note}</td><td class="r">${formatYen(item.subtotal)}</td></tr>`
+      const unit = item.price_snapshot ?? item.price ?? (item.qty ? Math.round(item.subtotal / item.qty) : item.subtotal)
+      return `<tr><td>${escapeHtml(item.name)}${variants ? ` <span class="note">(${escapeHtml(variants)})</span>` : ''}${note}<br>&nbsp;&nbsp;${item.qty} x ${formatYen(unit)}</td><td class="r">${formatYen(item.subtotal)}</td></tr>`
     })
     .join('')
 }
@@ -219,6 +220,7 @@ function bridgeItems(rawItems) {
     note: item.note ? String(item.note) : '',
     subtotal: Number(item.subtotal || 0),
     formatted_subtotal: formatYen(item.subtotal || 0),
+    formatted_unit: formatYen(item.price_snapshot ?? item.price ?? (item.qty ? Math.round((item.subtotal || 0) / item.qty) : item.subtotal || 0)),
   }))
 }
 

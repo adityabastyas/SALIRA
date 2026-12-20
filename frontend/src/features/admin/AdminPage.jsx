@@ -432,7 +432,7 @@ export default function AdminPage() {
   async function handleDeleteHistoryItem(row) {
     setConfirmDialog({
       title: `Hapus history ${row.bill_code}?`,
-      message: `Catatan pembayaran ${row.bill_code} (Meja ${row.table_number}, total ${formatYen(row.total)}) akan dihapus permanen dan tidak bisa dikembalikan.\nPesanannya tetap tersimpan sebagai lunas; yang hilang hanya catatan pembayaran ini.`,
+      message: `Catatan pembayaran ${row.bill_code} (${row.source === 'toko' ? 'Toko' : row.source === 'tabehodai' ? 'Tabehodai' : `Meja ${row.table_number}`}, total ${formatYen(row.total)}) akan dihapus permanen dan tidak bisa dikembalikan.\nPesanannya tetap tersimpan sebagai lunas; yang hilang hanya catatan pembayaran ini.`,
       confirmLabel: 'Hapus history',
       danger: true,
       run: async () => {
@@ -2031,11 +2031,9 @@ export default function AdminPage() {
                         </ul>
                       )}
                     </div>
-                    {row.source !== 'toko' && (
-                      <button type="button" className="admin-button--danger" onClick={() => handleDeleteHistoryItem(row)}>
-                        Hapus
-                      </button>
-                    )}
+                    <button type="button" className="admin-button--danger" onClick={() => handleDeleteHistoryItem(row)}>
+                      Hapus
+                    </button>
                   </li>
                 ))}
               </ul>

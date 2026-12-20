@@ -82,6 +82,7 @@ data class PrintItem(
     val note: String,
     val subtotal: Int,
     val formattedSubtotal: String,
+    val formattedUnit: String = "",
 )
 
 data class FormattedAmounts(
@@ -142,6 +143,7 @@ data class PrintPayload(
                                 note = it.optString("note", ""),
                                 subtotal = it.optInt("subtotal", 0),
                                 formattedSubtotal = it.optString("formatted_subtotal", ""),
+                                formattedUnit = it.optString("formatted_unit", ""),
                             )
                         )
                     }

@@ -93,6 +93,26 @@ function stockLabel(menu) {
   return 'Tersedia'
 }
 
+
+function ProductCard({ p, qty, onAdd, onRemove }) {
+  return (
+    <div className={qty > 0 ? 'shop-product shop-product--selected' : 'shop-product'}>
+      <button type="button" className="shop-product-main" disabled={p.stock === 0} onClick={onAdd}>
+        {p.image_url ? <img src={p.image_url} alt="" className="shop-product-img" /> : <span className="shop-product-placeholder">{p.name.charAt(0)}</span>}
+        {qty > 0 && <span className="shop-product-badge">{qty}</span>}
+        <strong className="shop-product-name">{p.name}</strong>
+        <span className="shop-product-price">{formatYen(p.price)}</span>
+        <span className="shop-product-stock">{p.stock === 0 ? 'Habis' : p.stock > 0 ? `Stok ${p.stock}` : 'Stok tersedia'}</span>
+      </button>
+      <div className="shop-stepper">
+        <button type="button" aria-label={`Kurangi ${p.name}`} disabled={!qty} onClick={onRemove}>−</button>
+        <strong>{qty || 0}</strong>
+        <button type="button" aria-label={`Tambah ${p.name}`} disabled={p.stock === 0} onClick={onAdd}>+</button>
+      </div>
+    </div>
+  )
+}
+
 export default function CashierPage() {
   const [auth, setAuth] = useState(loadStaffAuth)
   const [username, setUsername] = useState('')
@@ -208,6 +228,9 @@ export default function CashierPage() {
   // batas 100 baris di layar tidak memotong rekap diam-diam.
   const [rekapLoading, setRekapLoading] = useState(null)
   const [historyOpen, setHistoryOpen] = useState({})
+  const [shopSearch, setShopSearch] = useState('')
+  const [hodaiCategory, setHodaiCategory] = useState('all')
+  const [historySearch, setHistorySearch] = useState('')
   const [rekapMessage, setRekapMessage] = useState('')
 
   // Pesanan manual.
@@ -1362,7 +1385,7 @@ export default function CashierPage() {
                     <button type="button" onClick={() => setAmountText(String(payPreview?.total || 0))}>
                       Uang pas
                     </button>
-                    {[20000, 50000, 100000].map((amount) => (
+                    {[1000, 5000, 10000].map((amount) => (
                       <button key={amount} type="button" onClick={() => setAmountText(String(amount))}>
                         {formatYen(amount)}
                       </button>
@@ -1629,21 +1652,23 @@ export default function CashierPage() {
               <input type="number" inputMode="numeric" value={hodaiPrice} onChange={(e) => setHodaiPrice(e.target.value)} placeholder={String(settings?.tabehodai_price ?? 2000)} />
             </label>
             <h3>Tambahan Barang Toko</h3>
-            <div className="shop-grid">
-              {shopProducts.map((p) => (
-                <div key={p.id} className="shop-product">
-                  {p.image_url ? <img src={p.image_url} alt="" className="shop-product-img" /> : <span className="shop-product-placeholder">{p.name.charAt(0)}</span>}
-                  <strong>{p.name}</strong>
-                  <span>{formatYen(p.price)}</span>
-                  <div className="cashier-cart-actions" style={{ fontSize: 18 }}>
-                    <button type="button" aria-label={`Kurangi ${p.name}`} disabled={!hodaiCart[p.id]}
-                      onClick={() => setHodaiCart((prev) => ({ ...prev, [p.id]: Math.max(0, (prev[p.id] || 0) - 1) }))}>−</button>
-                    <strong>{hodaiCart[p.id] || 0}</strong>
-                    <button type="button" aria-label={`Tambah ${p.name}`} disabled={p.stock === 0}
-                      onClick={() => setHodaiCart((prev) => ({ ...prev, [p.id]: (prev[p.id] || 0) + 1 }))}>+</button>
-                  </div>
-                </div>
+            <label className="cashier-field"><span>Cari barang</span>
+              <input type="search" value={shopSearch} onChange={(e) => setShopSearch(e.target.value)} placeholder="Ketik nama barang" />
+            </label>
+            <div className="cashier-row-actions">
+              <button type="button" className={hodaiCategory === 'all' ? 'cashier-tab cashier-tab--active' : 'cashier-tab'} onClick={() => setHodaiCategory('all')}>Semua</button>
+              {shopCategories.map((c) => (
+                <button key={c.id} type="button" className={hodaiCategory === c.id ? 'cashier-tab cashier-tab--active' : 'cashier-tab'} onClick={() => setHodaiCategory(c.id)}>{c.name}</button>
               ))}
+            </div>
+            <div className="shop-grid">
+              {shopProducts
+                .filter((p) => (hodaiCategory === 'all' || p.category_id === hodaiCategory) && p.name.toLowerCase().includes(shopSearch.trim().toLowerCase()))
+                .map((p) => (
+                  <ProductCard key={p.id} p={p} qty={hodaiCart[p.id] || 0}
+                    onAdd={() => setHodaiCart((prev) => ({ ...prev, [p.id]: (prev[p.id] || 0) + 1 }))}
+                    onRemove={() => setHodaiCart((prev) => ({ ...prev, [p.id]: Math.max(0, (prev[p.id] || 0) - 1) }))} />
+                ))}
             </div>
             {extrasLines.length > 0 && (
               <ul className="cashier-cart-list">
@@ -1662,6 +1687,10 @@ export default function CashierPage() {
               <span>Uang dibayar (yen)</span>
               <input type="number" inputMode="numeric" value={hodaiPaid} onChange={(e) => setHodaiPaid(e.target.value)} placeholder={String(total)} />
             </label>
+            <div className="cashier-quick-amounts">
+              <button type="button" onClick={() => setHodaiPaid(String(total))}>Uang pas</button>
+              {[1000, 5000, 10000].map((a) => <button key={a} type="button" onClick={() => setHodaiPaid(String(a))}>{formatYen(a)}</button>)}
+            </div>
             {hodaiPaid !== '' && Number(hodaiPaid) >= total && (
               <p>Kembalian <strong>{formatYen(Number(hodaiPaid) - total)}</strong></p>
             )}
@@ -1669,7 +1698,7 @@ export default function CashierPage() {
               <p className="cashier-alert cashier-alert--warning">Uang kurang {formatYen(total - Number(hodaiPaid))}</p>
             )}
             {hodaiMsg && <p className="cashier-alert cashier-alert--success" role="status">{hodaiMsg}</p>}
-            <button type="button" className="cashier-pay-button" disabled={hodaiBusy}
+            <button type="button" className="cashier-pay-button cashier-sticky-pay" disabled={hodaiBusy}
               onClick={async () => {
                 setHodaiBusy(true); setHodaiMsg('')
                 try {
@@ -1712,16 +1741,16 @@ export default function CashierPage() {
                 <button key={c.id} type="button" className={shopCategory === c.id ? 'cashier-tab cashier-tab--active' : 'cashier-tab'} onClick={() => setShopCategory(c.id)}>{c.name}</button>
               ))}
             </div>
+            <label className="cashier-field"><span>Cari barang</span>
+              <input type="search" value={shopSearch} onChange={(e) => setShopSearch(e.target.value)} placeholder="Ketik nama barang" />
+            </label>
             <div className="shop-grid">
               {shopProducts
-                .filter((p) => shopCategory === 'all' || p.category_id === shopCategory)
+                .filter((p) => (shopCategory === 'all' || p.category_id === shopCategory) && p.name.toLowerCase().includes(shopSearch.trim().toLowerCase()))
                 .map((p) => (
-                  <button key={p.id} type="button" className="shop-product" disabled={p.stock === 0} onClick={() => shopAdd(p)}>
-                    {p.image_url ? <img src={p.image_url} alt="" className="shop-product-img" /> : <span className="shop-product-placeholder">{p.name.charAt(0)}</span>}
-                    <strong>{p.name}</strong>
-                    <span>{formatYen(p.price)}</span>
-                    <span className="cashier-muted cashier-small">{stockLabel(p)}{shopCart[p.id] ? ` · di keranjang ${shopCart[p.id]}` : ''}</span>
-                  </button>
+                  <ProductCard key={p.id} p={p} qty={shopCart[p.id] || 0}
+                    onAdd={() => shopAdd(p)}
+                    onRemove={() => { const line = shopLines.find((l) => l.id === p.id); if (line) shopSetQty(line, line.qty - 1) }} />
                 ))}
             </div>
             {shopProducts.length === 0 && <p className="cashier-muted">Belum ada produk toko aktif.</p>}
@@ -1784,9 +1813,13 @@ export default function CashierPage() {
               <span>Uang tunai diterima (yen)</span>
               <input type="text" inputMode="numeric" placeholder="Contoh: 2000" value={shopPaidText} onChange={(e) => setShopPaidText(e.target.value)} />
             </label>
+            <div className="cashier-quick-amounts">
+              <button type="button" onClick={() => setShopPaidText(String(shopTotal))}>Uang pas</button>
+              {[1000, 5000, 10000].map((a) => <button key={a} type="button" onClick={() => setShopPaidText(String(a))}>{formatYen(a)}</button>)}
+            </div>
             {shopPaid > 0 && shopPaid >= shopTotal && <p>Kembalian {formatYen(shopPaid - shopTotal)}</p>}
             {shopPaid > 0 && shopPaid < shopTotal && <p className="cashier-alert cashier-alert--error">Kurang {formatYen(shopTotal - shopPaid)}</p>}
-            <button type="button" disabled={shopBusy || shopLines.length === 0} onClick={handleShopPay}>
+            <button type="button" className="cashier-pay-button cashier-sticky-pay" disabled={shopBusy || shopLines.length === 0} onClick={handleShopPay}>
               {shopBusy ? 'Memproses…' : 'Bayar Tunai & Cetak Struk'}
             </button>
             {shopMessage && <p role="status">{shopMessage}</p>}
@@ -1898,8 +1931,11 @@ export default function CashierPage() {
             {!historyLoading && history.length === 0 && (
               <p className="cashier-muted">Belum ada pembayaran untuk filter ini.</p>
             )}
+            <label className="cashier-field"><span>Cari nomor / kode</span>
+              <input type="search" value={historySearch} onChange={(e) => setHistorySearch(e.target.value)} placeholder="Contoh: SLR-1" />
+            </label>
             <ul className="cashier-history-list">
-              {history.map((row) => (
+              {history.filter((row) => row.bill_code.toLowerCase().includes(historySearch.trim().toLowerCase())).map((row) => (
                 <li key={row.payment_id} className="cashier-history-row">
                   <div className="cashier-history-head">
                     <strong>{row.bill_code}</strong>

@@ -100,13 +100,17 @@ object EscPos {
         } else {
             b.text("Struk Pembayaran")
         }
-        b.text("Meja ${payload.tableNumber} · ${payload.billCode}")
+        if (payload.tableNumber > 0) {
+            b.text("Meja ${payload.tableNumber} - ${payload.billCode}")
+        } else {
+            b.text(payload.billCode)
+        }
         b.text("-".repeat(COLS))
 
         // Item: nama dibungkus, varian/catatan menjorok, jumlah rata kanan.
         b.align(0)
         for (item in payload.items) {
-            val head = "${item.qty}x ${item.name}"
+            val head = item.name
             for (line in wrap(head, COLS)) b.text(line)
             for (variant in item.variants) {
                 for (line in wrap(variant, COLS - 2)) b.text("  $line")
@@ -114,7 +118,8 @@ object EscPos {
             if (item.note.isNotBlank()) {
                 for (line in wrap("Catatan: ${item.note}", COLS - 2)) b.text("  $line")
             }
-            b.text(leftRight("", item.formattedSubtotal.ifBlank { item.subtotal.toString() }))
+            val unit = item.formattedUnit.ifBlank { if (item.qty > 0) (item.subtotal / item.qty).toString() else item.subtotal.toString() }
+            b.text(leftRight("  ${item.qty} x $unit", item.formattedSubtotal.ifBlank { item.subtotal.toString() }))
         }
         b.text("-".repeat(COLS))
 
@@ -131,7 +136,18 @@ object EscPos {
             b.text(leftRight("Dibayar (tunai)", fa.amountPaid))
             b.text(leftRight("Kembalian", fa.change))
         }
-        if (payload.note.isNotBlank()) {
+        if (payload.note.contains("|")) {
+            // Baris besar (mis. jam mulai/selesai tabehodai): huruf
+            // ganda tebal di tengah, mudah dibaca pelanggan.
+            b.blank()
+            b.align(1)
+            for (part in payload.note.split("|")) {
+                b.doubleSize(true); b.bold(true)
+                b.text(part.trim())
+                b.doubleSize(false); b.bold(false)
+            }
+            b.align(0)
+        } else if (payload.note.isNotBlank()) {
             b.blank()
             for (line in wrap("Catatan: ${payload.note}", COLS)) b.text(line)
         }
