@@ -107,6 +107,10 @@ export default function AdminPage() {
   const [shopPopup, setShopPopup] = useState('')
   const [shopPhotoKey, setShopPhotoKey] = useState(0)
   const [historyOpen, setHistoryOpen] = useState({})
+  const [shopSearch, setShopSearch] = useState('')
+  const [shopFilterCategory, setShopFilterCategory] = useState('all')
+  const [shopFilterStatus, setShopFilterStatus] = useState('all')
+  const [shopFilterStock, setShopFilterStock] = useState('all')
   const [shopBusy, setShopBusy] = useState(false)
   const [tables, setTables] = useState([])
   const [categories, setCategories] = useState([])
@@ -1896,8 +1900,30 @@ export default function AdminPage() {
               </div>
               <button type="button" onClick={() => { setNewCategoryName(''); setCategoryPopup('toko') }}>+ Tambah Kategori Toko</button>
             </div>
+            <label className="admin-field"><span>Cari produk toko</span>
+              <input type="search" value={shopSearch} onChange={(e) => setShopSearch(e.target.value)} placeholder="Ketik nama produk" />
+            </label>
+            <div className="admin-row-actions">
+              <button type="button" className={shopFilterCategory === 'all' ? 'admin-tab admin-tab--active' : 'admin-tab'} onClick={() => setShopFilterCategory('all')}>Semua kategori</button>
+              {shopCategories.map((c) => (
+                <button key={c.id} type="button" className={shopFilterCategory === String(c.id) ? 'admin-tab admin-tab--active' : 'admin-tab'} onClick={() => setShopFilterCategory(String(c.id))}>{c.name}</button>
+              ))}
+            </div>
+            <div className="admin-row-actions">
+              {[['all','Semua status'],['aktif','Aktif'],['nonaktif','Nonaktif']].map(([v,label]) => (
+                <button key={v} type="button" className={shopFilterStatus === v ? 'admin-tab admin-tab--active' : 'admin-tab'} onClick={() => setShopFilterStatus(v)}>{label}</button>
+              ))}
+              {[['all','Semua stok'],['habis','Habis'],['ada','Masih ada']].map(([v,label]) => (
+                <button key={v} type="button" className={shopFilterStock === v ? 'admin-tab admin-tab--active' : 'admin-tab'} onClick={() => setShopFilterStock(v)}>{label}</button>
+              ))}
+            </div>
             <ul className="admin-history-list">
-              {shopProducts.map((p) => (
+              {shopProducts
+                .filter((p) => p.name.toLowerCase().includes(shopSearch.trim().toLowerCase()))
+                .filter((p) => shopFilterCategory === 'all' || String(p.category_id) === shopFilterCategory)
+                .filter((p) => shopFilterStatus === 'all' || (shopFilterStatus === 'aktif' ? p.is_active : !p.is_active))
+                .filter((p) => shopFilterStock === 'all' || (shopFilterStock === 'habis' ? p.stock === 0 : p.stock !== 0))
+                .map((p) => (
                 <li key={p.id} className="admin-history-row">
                   {p.image_url ? <img src={p.image_url} alt="" className="admin-shop-thumb" /> : <span className="admin-shop-thumb admin-shop-thumb--placeholder">{p.name.charAt(0)}</span>}
                   <div style={{ flex: 1 }}>
