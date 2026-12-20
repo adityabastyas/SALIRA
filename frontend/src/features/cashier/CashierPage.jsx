@@ -7,6 +7,7 @@ import {
   clearStaffAuth,
   createManualOrder,
   createShopSale,
+  newIdemKey,
   createTabehodai,
   quickCreateShopProduct,
   setMaintenanceMode,
@@ -136,6 +137,9 @@ export default function CashierPage() {
   const [shopCart, setShopCart] = useState({}) // product_id -> qty
   const [shopPaidText, setShopPaidText] = useState('')
   const [shopBusy, setShopBusy] = useState(false)
+  const shopIdemRef = useRef('')
+  const hodaiIdemRef = useRef('')
+  const manualIdemRef = useRef('')
   const [shopMessage, setShopMessage] = useState('')
   const [shopError, setShopError] = useState('')
   const [quickName, setQuickName] = useState('')
@@ -553,13 +557,13 @@ export default function CashierPage() {
     setShopBusy(true); setShopError(''); setShopMessage('')
     try {
       const sale = await createShopSale(
-        shopLines.map((l) => ({ product_id: l.id, qty: l.qty })), shopPaid)
+        shopLines.map((l) => ({ product_id: l.id, qty: l.qty })), shopPaid, shopIdemRef.current || (shopIdemRef.current = newIdemKey()))
       if (settings?.printer_enabled && settings?.cashier_printer_enabled) {
         void printShopReceipt(sale, new Date().toLocaleString('id-ID'),
           { kickDrawer: Boolean(settings?.drawer_enabled) })
       }
       setShopMessage(`Penjualan toko ${sale.code} lunas. Total ${formatYen(sale.total)}, kembalian ${formatYen(sale.change)}.`)
-      setShopCart({}); setShopPaidText('')
+      setShopCart({}); setShopPaidText(''); shopIdemRef.current = ''
       setShopProducts(await getShopProducts())
     } catch (err) {
       if (!handleAuthError(err)) setShopError(err.message)
@@ -688,7 +692,7 @@ export default function CashierPage() {
     setPaying(true)
     setPayError('')
     try {
-      const payload = { amount_paid: payPreview.paid, method: 'tunai' }
+      const payload = { amount_paid: payPreview.paid, method: 'tunai', expected_total: payPreview.total }
       if (taxChanged) {
         payload.tax_percent = taxPercent
         payload.tax_enabled = taxEnabled
@@ -914,9 +918,10 @@ export default function CashierPage() {
           variant_option_ids: line.optionIds,
         })),
         sendToKitchen,
+        idemKey: manualIdemRef.current || (manualIdemRef.current = newIdemKey()),
       })
       setManualSuccess(order)
-      setManualLines([])
+      setManualLines([]); manualIdemRef.current = ''
       await loadData()
       const freshMenu = await getMenu()
       setMenu(freshMenu)
@@ -1386,7 +1391,7 @@ export default function CashierPage() {
                       Uang pas
                     </button>
                     {[1000, 5000, 10000].map((amount) => (
-                      <button key={amount} type="button" onClick={() => setAmountText(String(amount))}>
+                      <button key={amount} type="button" onClick={() => setAmountText(String(parseAmount(amountText) + amount))}>
                         {formatYen(amount)}
                       </button>
                     ))}
@@ -1689,7 +1694,7 @@ export default function CashierPage() {
             </label>
             <div className="cashier-quick-amounts">
               <button type="button" onClick={() => setHodaiPaid(String(total))}>Uang pas</button>
-              {[1000, 5000, 10000].map((a) => <button key={a} type="button" onClick={() => setHodaiPaid(String(a))}>{formatYen(a)}</button>)}
+              {[1000, 5000, 10000].map((a) => <button key={a} type="button" onClick={() => setHodaiPaid(String((Number(hodaiPaid) || 0) + a))}>{formatYen(a)}</button>)}
             </div>
             {hodaiPaid !== '' && Number(hodaiPaid) >= total && (
               <p>Kembalian <strong>{formatYen(Number(hodaiPaid) - total)}</strong></p>
@@ -1703,11 +1708,11 @@ export default function CashierPage() {
                 setHodaiBusy(true); setHodaiMsg('')
                 try {
                   const items = extrasLines.map((p) => ({ product_id: p.id, qty: hodaiCart[p.id] }))
-                  const sale = await createTabehodai(hodaiPeople, Number(hodaiPaid || total), price, items)
+                  const sale = await createTabehodai(hodaiPeople, Number(hodaiPaid || total), price, items, hodaiIdemRef.current || (hodaiIdemRef.current = newIdemKey()))
                   const fmt = (iso) => new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
                   setHodaiMsg(`${sale.code}: ${sale.people} orang, mulai ${fmt(sale.started_at)}, selesai ${fmt(sale.ends_at)}. Kembalian ${formatYen(sale.change)}.`)
                   void printTabehodaiReceipt(sale, new Date().toLocaleString('id-ID'), { kickDrawer: true })
-                  setHodaiPaid(''); setHodaiPeople(1); setHodaiCart({})
+                  setHodaiPaid(''); setHodaiPeople(1); setHodaiCart({}); hodaiIdemRef.current = ''
                   setSettings((prev) => ({ ...prev, tabehodai_price: price }))
                   getActiveTabehodai().then(setHodaiActive).catch(() => {})
                   getShopProducts().then(setShopProducts).catch(() => {})
@@ -1815,7 +1820,7 @@ export default function CashierPage() {
             </label>
             <div className="cashier-quick-amounts">
               <button type="button" onClick={() => setShopPaidText(String(shopTotal))}>Uang pas</button>
-              {[1000, 5000, 10000].map((a) => <button key={a} type="button" onClick={() => setShopPaidText(String(a))}>{formatYen(a)}</button>)}
+              {[1000, 5000, 10000].map((a) => <button key={a} type="button" onClick={() => setShopPaidText(String(parseAmount(shopPaidText) + a))}>{formatYen(a)}</button>)}
             </div>
             {shopPaid > 0 && shopPaid >= shopTotal && <p>Kembalian {formatYen(shopPaid - shopTotal)}</p>}
             {shopPaid > 0 && shopPaid < shopTotal && <p className="cashier-alert cashier-alert--error">Kurang {formatYen(shopTotal - shopPaid)}</p>}

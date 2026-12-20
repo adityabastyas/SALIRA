@@ -98,10 +98,11 @@ export function finishTable(tableId, tableKey) {
 // items: [{ menu_id, qty, note, variant_option_ids }]
 // tableKey adalah kode rahasia dari QR meja; backend menolak pesanan
 // kalau kodenya tidak cocok untuk meja itu.
-export function createOrder({ tableId, tableKey, items, note = '' }) {
+export function newIdemKey() { return (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random()) }
+export function createOrder({ tableId, tableKey, items, note = '', idemKey = '' }) {
   return request('/api/orders', {
     method: 'POST',
-    body: JSON.stringify({ table_id: tableId, table_key: tableKey, items, note }),
+    body: JSON.stringify({ table_id: tableId, table_key: tableKey, items, note, idempotency_key: idemKey }),
   })
 }
 
@@ -466,7 +467,7 @@ export function changeOwnPassword({ currentPassword, newPassword }) {
 // boleh (backend: kasirOnly). send_to_kitchen=true -> status "baru" dan
 // masuk layar dapur; false -> status "siap", langsung bisa dibayar.
 // items: [{ menu_id, qty, note, variant_option_ids }]
-export function createManualOrder({ tableId, items, note = '', sendToKitchen }) {
+export function createManualOrder({ tableId, items, note = '', sendToKitchen, idemKey = '' }) {
   return staffRequest('/api/orders/manual', {
     method: 'POST',
     body: JSON.stringify({
@@ -474,6 +475,7 @@ export function createManualOrder({ tableId, items, note = '', sendToKitchen }) 
       items,
       note,
       send_to_kitchen: sendToKitchen,
+      idempotency_key: idemKey,
     }),
   })
 }
@@ -502,17 +504,17 @@ export function deleteShopProduct(id) {
 }
 // items: [{product_id, qty}]; amountPaid integer yen. Kurang bayar
 // ditolak backend. Jawaban berisi kode SLR-T-..., total, kembalian.
-export function createShopSale(items, amountPaid) {
+export function createShopSale(items, amountPaid, idemKey = '') {
   return staffRequest('/api/shop/sales', {
     method: 'POST',
-    body: JSON.stringify({ items, amount_paid: amountPaid }),
+    body: JSON.stringify({ items, amount_paid: amountPaid, idempotency_key: idemKey }),
   })
 }
 
-export function createTabehodai(people, amountPaid, pricePerPerson, items = []) {
+export function createTabehodai(people, amountPaid, pricePerPerson, items = [], idemKey = '') {
   return staffRequest('/api/tabehodai', {
     method: 'POST',
-    body: JSON.stringify({ people, amount_paid: amountPaid, price_per_person: pricePerPerson, items }),
+    body: JSON.stringify({ people, amount_paid: amountPaid, price_per_person: pricePerPerson, items, idempotency_key: idemKey }),
   })
 }
 export function getActiveTabehodai() {

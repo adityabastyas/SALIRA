@@ -146,6 +146,7 @@ func (s *Server) PayBill(w http.ResponseWriter, r *http.Request, tableID int64) 
 		TaxPercent *int   `json:"tax_percent"`
 		TaxEnabled *bool  `json:"tax_enabled"`
 		TaxNote    string `json:"tax_note"`
+		ExpectedTotal *int `json:"expected_total"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -186,6 +187,10 @@ func (s *Server) PayBill(w http.ResponseWriter, r *http.Request, tableID int64) 
 	}
 	taxAmount := db.CalcTax(bill.Subtotal, taxPercent, taxEnabled)
 	total := bill.Subtotal + taxAmount
+	if body.ExpectedTotal != nil && *body.ExpectedTotal != total {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "tagihan berubah sejak dibuka, periksa lagi totalnya", "total": total})
+		return
+	}
 
 	if body.AmountPaid < total {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
@@ -496,6 +501,21 @@ func (s *Server) DeleteHistoryRange(w http.ResponseWriter, r *http.Request) {
 	if _, err := s.DB.Exec("DELETE FROM payments WHERE id IN ("+fromClause+")", args...); err != nil {
 		writeError(w, http.StatusInternalServerError, "gagal menghapus history")
 		return
+	}
+	// Toko & tabehodai ikut terhapus per rentang (tanpa filter meja).
+	if get("table") == "" {
+		dateWhere := " WHERE 1=1"
+		dateArgs := []any{}
+		if get("from") != "" { dateWhere += " AND substr(created_at,1,10) >= ?"; dateArgs = append(dateArgs, get("from")) }
+		if get("to") != "" { dateWhere += " AND substr(created_at,1,10) <= ?"; dateArgs = append(dateArgs, get("to")) }
+		_, _ = s.DB.Exec("DELETE FROM shop_sale_items WHERE sale_id IN (SELECT id FROM shop_sales"+dateWhere+")", dateArgs...)
+		if res, err := s.DB.Exec("DELETE FROM shop_sales"+dateWhere, dateArgs...); err == nil {
+			n, _ := res.RowsAffected(); deleted += n
+		}
+		_, _ = s.DB.Exec("DELETE FROM tabehodai_items WHERE sale_id IN (SELECT id FROM tabehodai_sales"+dateWhere+")", dateArgs...)
+		if res, err := s.DB.Exec("DELETE FROM tabehodai_sales"+dateWhere, dateArgs...); err == nil {
+			n, _ := res.RowsAffected(); deleted += n
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted, "total": total})
 }

@@ -44,6 +44,10 @@ var tabehodaiSQL string
 //go:embed migrations/007_tabehodai_items.sql
 var tabehodaiItemsSQL string
 
+//go:embed migrations/008_idempotency.sql
+var idempotencySQL string
+var _ = idempotencySQL
+
 func main() {
 	loadEnvFile(".env") // file .env opsional; kalau tidak ada, pakai environment biasa
 
@@ -84,6 +88,10 @@ func main() {
 	}
 	if err := db.Migrate(conn, tabehodaiItemsSQL); err != nil {
 		logger.Error("gagal migrasi item tabehodai", "error", err)
+		os.Exit(1)
+	}
+	if err := db.EnsureIdempotencyColumns(conn); err != nil {
+		logger.Error("gagal migrasi anti-dobel", "error", err)
 		os.Exit(1)
 	}
 	if err := db.Seed(conn); err != nil {

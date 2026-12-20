@@ -53,7 +53,8 @@ func (s *Server) CreateTabehodai(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		People         int `json:"people"`
 		PricePerPerson int `json:"price_per_person"`
-		AmountPaid     int `json:"amount_paid"`
+		AmountPaid     int    `json:"amount_paid"`
+		IdemKey        string `json:"idempotency_key"`
 		Items          []struct {
 			ProductID int64 `json:"product_id"`
 			Qty       int   `json:"qty"`
@@ -62,6 +63,12 @@ func (s *Server) CreateTabehodai(w http.ResponseWriter, r *http.Request) {
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if body.IdemKey != "" {
+		var ex TabehodaiSale
+		err := s.DB.QueryRow(`SELECT id, code, people, price_per_person, total, amount_paid, change_amount, started_at, ends_at, created_at FROM tabehodai_sales WHERE idempotency_key = ?`, body.IdemKey).
+			Scan(&ex.ID, &ex.Code, &ex.People, &ex.PricePerPerson, &ex.Total, &ex.AmountPaid, &ex.Change, &ex.StartedAt, &ex.EndsAt, &ex.CreatedAt)
+		if err == nil { ex.Items = []TabehodaiItem{}; writeJSON(w, http.StatusCreated, ex); return }
 	}
 	if body.People < 1 || body.People > 100 {
 		writeError(w, http.StatusBadRequest, "jumlah orang harus 1-100")
@@ -134,10 +141,10 @@ func (s *Server) CreateTabehodai(w http.ResponseWriter, r *http.Request) {
 	_ = s.DB.QueryRow("SELECT COALESCE(MAX(id), 0) FROM tabehodai_sales").Scan(&maxID)
 	code := fmt.Sprintf("SLR-H-%03d", maxID+1)
 	res, err := s.DB.Exec(
-		`INSERT INTO tabehodai_sales(code, people, price_per_person, total, amount_paid, change_amount, cashier_id, started_at, ends_at, created_at)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO tabehodai_sales(code, people, price_per_person, total, amount_paid, change_amount, cashier_id, started_at, ends_at, created_at, idempotency_key)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		code, body.People, price, total, body.AmountPaid, body.AmountPaid-total,
-		currentUser(r).ID, started, ends, nowStr())
+		currentUser(r).ID, started, ends, nowStr(), nullStr(body.IdemKey))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "gagal menyimpan tabehodai")
 		return

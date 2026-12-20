@@ -155,3 +155,19 @@ func CalcTax(subtotal, percent int, enabled bool) int {
 	}
 	return int((int64(subtotal)*int64(percent) + 50) / 100)
 }
+
+// EnsureIdempotencyColumns menambah kolom kunci anti-dobel ke penjualan
+// toko, tabehodai, dan order. Aman dijalankan tiap start.
+func EnsureIdempotencyColumns(conn *sql.DB) error {
+	for _, table := range []string{"shop_sales", "tabehodai_sales", "orders"} {
+		if err := ensureColumn(conn, table, "idempotency_key",
+			"ALTER TABLE "+table+" ADD COLUMN idempotency_key TEXT"); err != nil {
+			return err
+		}
+		if _, err := conn.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_" + table +
+			"_idem ON " + table + "(idempotency_key) WHERE idempotency_key IS NOT NULL"); err != nil {
+			return err
+		}
+	}
+	return nil
+}

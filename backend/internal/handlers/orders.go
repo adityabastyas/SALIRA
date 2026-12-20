@@ -72,6 +72,7 @@ type createOrderInput struct {
 	Note       string           `json:"note"`
 	TaxPercent *int             `json:"tax_percent"`
 	TaxEnabled *bool            `json:"tax_enabled"`
+	IdemKey    string           `json:"idempotency_key"`
 }
 
 // POST /api/orders — PUBLIK (tanpa login, pelanggan dari QR meja).
@@ -167,6 +168,12 @@ func orderErr(err error) (int, string) {
 // createOrder adalah inti pembuatan pesanan, dipakai pelanggan & kasir manual.
 // sendToKitchen=false hanya untuk pesanan manual yang langsung siap dibayar.
 func (s *Server) createOrder(body createOrderInput, source string, sendToKitchen bool) (*Order, error) {
+	if body.IdemKey != "" {
+		var eid int64
+		if err := s.DB.QueryRow("SELECT id FROM orders WHERE idempotency_key = ?", body.IdemKey).Scan(&eid); err == nil {
+			return s.getOrder(eid)
+		}
+	}
 	if body.TableID == 0 || len(body.Items) == 0 {
 		return nil, fmt.Errorf("table_id dan item kosong tidak boleh: isi meja dan minimal 1 menu")
 	}
@@ -318,9 +325,9 @@ func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKit
 
 	now := nowStr()
 	res, err := tx.Exec(
-		`INSERT INTO orders(bill_code, table_id, source, status, subtotal, tax_percent, tax_enabled, tax_amount, total, note, created_at)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		billCode, body.TableID, source, status, subtotal, taxPercent, taxEnabledInt, taxAmount, total, body.Note, now)
+		`INSERT INTO orders(bill_code, table_id, source, status, subtotal, tax_percent, tax_enabled, tax_amount, total, note, created_at, idempotency_key)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		billCode, body.TableID, source, status, subtotal, taxPercent, taxEnabledInt, taxAmount, total, body.Note, now, nullStr(body.IdemKey))
 	if err != nil {
 		return nil, err
 	}

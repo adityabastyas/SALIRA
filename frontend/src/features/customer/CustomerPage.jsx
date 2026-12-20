@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { createOrder, finishTable, formatYen, getCategories, getMenu, getTableOrders, verifyTable, getPublicSettings } from '../../api/client.js'
+import { createOrder, newIdemKey, finishTable, formatYen, getCategories, getMenu, getTableOrders, verifyTable, getPublicSettings } from '../../api/client.js'
 import MenuPhoto from '../../components/MenuPhoto.jsx'
 import NotFoundPage from '../../components/NotFoundPage.jsx'
 import StaffNavbar from '../../components/StaffNavbar.jsx'
@@ -101,6 +101,7 @@ export default function CustomerPage() {
   const [modalSelections, setModalSelections] = useState({})
 
   const [checkingOut, setCheckingOut] = useState(false)
+  const checkoutIdemRef = useRef('')
   const [maintenance, setMaintenance] = useState(false)
   useEffect(() => {
     const cek = () => getPublicSettings().then((s) => setMaintenance(Boolean(s.maintenance_mode))).catch(() => {})
@@ -444,9 +445,10 @@ export default function CustomerPage() {
           note: line.note,
           variant_option_ids: line.optionIds,
         })),
+        idemKey: checkoutIdemRef.current || (checkoutIdemRef.current = newIdemKey()),
       })
       setPlacedOrders((prev) => [...prev, order])
-      setCart([])
+      setCart([]); checkoutIdemRef.current = ''
       setLastSuccess(order)
       setFinishError('')
       sessionStorage.setItem(storageKey('joined'), '1')

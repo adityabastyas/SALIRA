@@ -261,11 +261,24 @@ func (s *Server) CreateShopSale(w http.ResponseWriter, r *http.Request) {
 			ProductID int64 `json:"product_id"`
 			Qty       int   `json:"qty"`
 		} `json:"items"`
-		AmountPaid int `json:"amount_paid"`
+		AmountPaid int    `json:"amount_paid"`
+		IdemKey    string `json:"idempotency_key"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if body.IdemKey != "" {
+		var eid int64; var ecode string; var esub, etax, etotal, epaid, echange int; var ecreated string
+		err := s.DB.QueryRow(`SELECT id, code, subtotal, tax_amount, total, amount_paid, change_amount, created_at FROM shop_sales WHERE idempotency_key = ?`, body.IdemKey).
+			Scan(&eid, &ecode, &esub, &etax, &etotal, &epaid, &echange, &ecreated)
+		if err == nil {
+			eitems := []ShopSaleItem{}
+			rows, _ := s.DB.Query("SELECT product_id, name_snapshot, price_snapshot, qty, subtotal FROM shop_sale_items WHERE sale_id = ?", eid)
+			if rows != nil { for rows.Next() { var it ShopSaleItem; if rows.Scan(&it.ProductID, &it.Name, &it.Price, &it.Qty, &it.Subtotal) == nil { eitems = append(eitems, it) } }; rows.Close() }
+			writeJSON(w, http.StatusCreated, map[string]any{"id": eid, "code": ecode, "source": "toko", "items": eitems, "subtotal": esub, "tax_amount": etax, "total": etotal, "amount_paid": epaid, "change": echange, "created_at": ecreated, "duplicate": true})
+			return
+		}
 	}
 	if len(body.Items) == 0 {
 		writeError(w, http.StatusBadRequest, "keranjang toko masih kosong")
@@ -343,9 +356,9 @@ func (s *Server) CreateShopSale(w http.ResponseWriter, r *http.Request) {
 	tmpCode := fmt.Sprintf("SLR-T-TMP-%d", time.Now().UnixNano())
 	res, err := tx.Exec(
 		`INSERT INTO shop_sales(code, subtotal, tax_percent, tax_enabled, tax_amount, total,
-		 amount_paid, change_amount, cashier_id, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 amount_paid, change_amount, cashier_id, created_at, idempotency_key) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		tmpCode, subtotal, taxPercent, boolInt(taxEnabled), taxAmount, total,
-		body.AmountPaid, change, user.ID, now)
+		body.AmountPaid, change, user.ID, now, nullStr(body.IdemKey))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "gagal menyimpan penjualan toko")
 		return
