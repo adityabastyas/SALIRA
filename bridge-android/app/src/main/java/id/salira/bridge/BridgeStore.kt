@@ -116,6 +116,8 @@ data class PrintPayload(
     val kickDrawer: Boolean,
     val cut: Boolean,
     val formattedAmounts: FormattedAmounts,
+    val restaurantPhone: String = "",
+    val restaurantAddress: String = "",
 ) {
     companion object {
         // Parser JSON minimal berbasis JSONObject bawaan Android
@@ -178,6 +180,8 @@ data class PrintPayload(
                         amountPaid = fa?.optString("amount_paid", "") ?: "",
                         change = fa?.optString("change", "") ?: "",
                     ),
+                    restaurantPhone = root.optString("restaurant_phone", ""),
+                    restaurantAddress = root.optString("restaurant_address", ""),
                 )
             } catch (_: Exception) {
                 null

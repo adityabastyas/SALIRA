@@ -77,6 +77,13 @@ object EscPos {
         fun raw(vararg bytes: Int) { for (b in bytes) out.write(b) }
         fun bytes(data: ByteArray) { out.write(data) }
         fun text(line: String) { out.write(encode(line)); out.write('\n'.code) }
+        fun jp(line: String) {
+            // FS & : mode kanji Jepang, teks Shift_JIS. FS . : keluar.
+            raw(0x1C, 0x26)
+            out.write(line.toByteArray(Charset.forName("Shift_JIS")))
+            raw(0x1C, 0x2E)
+            out.write('\n'.code)
+        }
         fun blank() { out.write('\n'.code) }
         fun align(n: Int) { raw(0x1B, 0x61, n) } // 0 kiri, 1 tengah, 2 kanan
         fun bold(on: Boolean) { raw(0x1B, 0x45, if (on) 1 else 0) }
@@ -99,6 +106,9 @@ object EscPos {
             b.bold(true); b.text("DAPUR"); b.bold(false)
         } else {
             b.text("Struk Pembayaran")
+            b.jp("インドネシア料理 サリラ")
+            if (payload.restaurantAddress.isNotBlank()) for (line in wrap(payload.restaurantAddress, COLS)) b.text(line)
+            if (payload.restaurantPhone.isNotBlank()) b.text("TEL " + payload.restaurantPhone)
         }
         if (payload.tableNumber > 0) {
             b.text("Meja ${payload.tableNumber} - ${payload.billCode}")
@@ -175,6 +185,8 @@ object EscPos {
         if (payload.kind == "receipt") {
             b.align(1); b.bold(true)
             b.text("Terima kasih sudah makan di Salira")
+            b.jp("ご来店ありがとうございました")
+            b.jp("またのご来店をお待ちしております")
             b.bold(false); b.align(0)
         }
 

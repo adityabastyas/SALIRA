@@ -269,7 +269,7 @@ export default function CashierPage() {
         await Promise.all([getBills(), getSettings(), getTables(), getMenu(), getCategories()])
       setBills(billsData)
       setBillsReady(true)
-      setSettings(settingsData)
+      setSettings(settingsData); try { localStorage.setItem('salira:contact', JSON.stringify({ phone: settingsData.restaurant_phone || '', address: settingsData.restaurant_address || '' })) } catch {}
       setTables(tablesData)
       setMenu(menuData)
       setCategories(categoriesData)

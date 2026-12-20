@@ -464,3 +464,8 @@
     grid-template-columns: repeat(4, 1fr);
   }
 }
+.website-wa-float { position: fixed; right: 18px; bottom: 18px; z-index: 9998; width: 58px; height: 58px; border-radius: 50%; background: #25d366; display: grid; place-items: center; box-shadow: 0 6px 18px rgba(0,0,0,.28); }
+.website-wa-float:hover { background: #1eb856; }
+.website-map { display: block; margin-top: 28px; border-radius: 18px; overflow: hidden; position: relative; text-decoration: none; }
+.website-map iframe { width: 100%; height: 340px; border: 0; display: block; pointer-events: none; }
+.website-map span { position: absolute; left: 14px; bottom: 14px; background: #8b1e24; color: #fff; padding: 10px 16px; border-radius: 999px; font-weight: 700; }

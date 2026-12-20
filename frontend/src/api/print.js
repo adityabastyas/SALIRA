@@ -73,6 +73,9 @@ function itemsRows(items) {
     .join('')
 }
 
+export function receiptContact() {
+  try { return JSON.parse(localStorage.getItem('salira:contact') || '{}') } catch { return {} }
+}
 function printTimeLabel() {
   return new Date().toLocaleString('id-ID')
 }
@@ -155,7 +158,7 @@ function printKitchenTicketViaBrowser(order) {
     <p class="center"><strong>Meja ${order.table_number}</strong> · ${escapeHtml(order.bill_code)}</p>
     <hr>
     <table>${itemsRows(order.items)}</table>
-    <p class="total">Total: ${formatYen(order.total)}</p>
+    <p class="total">Total / 合計: ${formatYen(order.total)}</p>
     ${order.note ? `<p>Catatan pesanan: ${escapeHtml(order.note)}</p>` : ''}
     <div class="barcode">${barcodeSvg(order.bill_code)}</div>
     <p class="barcode-code">${escapeHtml(order.bill_code)}</p>
@@ -169,20 +172,23 @@ export function printReceiptViaBrowser(bill, payment, paymentTimeLabel) {
   const change = payment.change ?? 0
   const body = `
     <h1>Salira</h1>
-    <h2>Struk Pembayaran</h2>
+    <p class="center">インドネシア料理 サリラ</p>
+    ${receiptContact().address ? `<p class="center">${escapeHtml(receiptContact().address)}</p>` : ''}
+    ${receiptContact().phone ? `<p class="center">TEL ${escapeHtml(receiptContact().phone)}</p>` : ''}
+    <h2>Struk Pembayaran / 領収書</h2>
     <p class="center"><strong>Meja ${bill.table_number}</strong> · ${escapeHtml(bill.bill_code)}</p>
     <hr>
     <table>${itemsRows((bill.orders || []).flatMap((o) => o.items || []))}</table>
-    <p>Subtotal: ${formatYen(bill.subtotal)}</p>
+    <p>Subtotal / 小計: ${formatYen(bill.subtotal)}</p>
     <p>${escapeHtml(bill.tax_label || 'Tax')}${bill.tax_enabled ? ` (${bill.tax_percent}%)` : ' (tidak aktif)'}: ${formatYen(payment.tax_amount ?? bill.tax_amount)}</p>
-    <p class="total">Total: ${formatYen(payment.total ?? bill.total)}</p>
-    <p>Dibayar (tunai): ${formatYen(paid)}</p>
-    <p>Kembalian: ${formatYen(change)}</p>
+    <p class="total">Total / 合計: ${formatYen(payment.total ?? bill.total)}</p>
+    <p>Dibayar (tunai) / お預かり: ${formatYen(paid)}</p>
+    <p>Kembalian / お釣り: ${formatYen(change)}</p>
     <div class="barcode">${barcodeSvg(bill.bill_code)}</div>
     <p class="barcode-code">${escapeHtml(bill.bill_code)}</p>
     <p class="center note">Waktu bayar: ${escapeHtml(paymentTimeLabel || printTimeLabel())}</p>
     <p class="center note">Waktu cetak: ${printTimeLabel()}</p>
-    <p class="center"><strong>Terima kasih sudah makan di Salira</strong></p>`
+    <p class="center"><strong>Terima kasih sudah makan di Salira</strong><br><strong>ご来店ありがとうございました</strong><br>またのご来店をお待ちしております</p>`
   return enqueuePrint(documentHtml(`Struk ${bill.bill_code}`, body))
 }
 
@@ -309,6 +315,8 @@ function bridgeReceiptPayload(bill, payment, paymentTimeLabel, opts) {
       .join('; '),
     kick_drawer: kickDrawer,
     cut: true,
+    restaurant_phone: receiptContact().phone || '',
+    restaurant_address: receiptContact().address || '',
     formatted_amounts: {
       subtotal: formatYen(subtotal),
       tax_amount: formatYen(taxAmount),

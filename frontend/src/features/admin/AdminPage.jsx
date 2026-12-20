@@ -169,6 +169,8 @@ export default function AdminPage() {
     routing_mode: 'keduanya',
     tax_enabled: true,
     taxPercentText: '10',
+    restaurant_phone: '',
+    restaurant_address: '',
     tax_label: 'Tax',
   })
   const [savingSettings, setSavingSettings] = useState(false)
@@ -232,6 +234,8 @@ export default function AdminPage() {
         routing_mode: freshSettings.routing_mode,
         tax_enabled: freshSettings.tax_enabled,
         taxPercentText: String(freshSettings.tax_percent),
+        restaurant_phone: freshSettings.restaurant_phone || '',
+        restaurant_address: freshSettings.restaurant_address || '',
         tax_label: freshSettings.tax_label,
       })
       setPrinterForm({
@@ -871,6 +875,8 @@ export default function AdminPage() {
         tax_enabled: settingsForm.tax_enabled,
         tax_percent: percent,
         tax_label: settingsForm.tax_label.trim(),
+        restaurant_phone: settingsForm.restaurant_phone.trim(),
+        restaurant_address: settingsForm.restaurant_address.trim(),
       })
       setSettings(saved)
       setNotice('Pengaturan disimpan dan langsung berlaku untuk pesanan baru.')
@@ -1600,6 +1606,14 @@ export default function AdminPage() {
               <label className="admin-field">
                 <span>Label Tax</span>
                 <input type="text" value={settingsForm.tax_label} onChange={(e) => setSettingsForm({ ...settingsForm, tax_label: e.target.value })} />
+              </label>
+              <label className="admin-field">
+                <span>Nomor telepon restoran (di struk)</span>
+                <input type="tel" value={settingsForm.restaurant_phone} onChange={(e) => setSettingsForm({ ...settingsForm, restaurant_phone: e.target.value })} placeholder="Contoh: 090-0000-0000" />
+              </label>
+              <label className="admin-field">
+                <span>Alamat restoran (di struk)</span>
+                <input type="text" value={settingsForm.restaurant_address} onChange={(e) => setSettingsForm({ ...settingsForm, restaurant_address: e.target.value })} placeholder="Alamat lengkap restoran" />
               </label>
               <button type="submit" className="admin-login-button" disabled={savingSettings}>
                 {savingSettings ? 'Menyimpan…' : 'Simpan Pengaturan'}

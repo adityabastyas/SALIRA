@@ -38,7 +38,7 @@ export default function ConfirmDialog({
         <h2 className="confirm-title">{title}</h2>
         <p className="confirm-message">{message}</p>
         <div className="confirm-actions">
-          <button type="button" className="confirm-cancel" onClick={onCancel} disabled={busy}>
+          <button type="button" className="confirm-cancel" onClick={onCancel} disabled={busy} autoFocus>
             {cancelLabel}
           </button>
           <button
@@ -46,7 +46,6 @@ export default function ConfirmDialog({
             className={danger ? 'confirm-ok confirm-ok--danger' : 'confirm-ok'}
             onClick={onConfirm}
             disabled={busy}
-            autoFocus
           >
             {busy ? 'Memproses…' : confirmLabel}
           </button>

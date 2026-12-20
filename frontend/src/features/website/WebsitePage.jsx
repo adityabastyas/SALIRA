@@ -281,10 +281,15 @@ export default function WebsitePage() {
                 <p>{websiteSample.visit.address[lang]}</p>
               </div>
               <div>
-                <h3>{t.phoneLabel}</h3>
-                <p>{websiteSample.visit.phone}</p>
+                <h3>{t.phoneLabel} / WhatsApp</h3>
+                <p><a href="https://wa.me/818022104889" target="_blank" rel="noreferrer">{websiteSample.visit.phone}</a></p>
               </div>
             </div>
+            <a className="website-map" href="https://www.google.com/maps/search/?api=1&query=Cafe+SALIRA+4235-5+Daimachi+Moka+Tochigi+321-4306" target="_blank" rel="noreferrer" aria-label="Buka Cafe SALIRA di Google Maps">
+              <iframe title="Peta Cafe SALIRA" loading="lazy"
+                src="https://www.google.com/maps?q=4235-5%20Daimachi%2C%20Moka%2C%20Tochigi%20321-4306&output=embed" />
+              <span>Buka di Google Maps / Googleマップで開く</span>
+            </a>
           </div>
         </section>
       </main>
@@ -301,6 +306,10 @@ export default function WebsitePage() {
           </div>
         </div>
       </footer>
+      <a className="website-wa-float" href="https://wa.me/818022104889" target="_blank" rel="noreferrer"
+        aria-label="Chat WhatsApp Salira 080-2210-4889" title="WhatsApp Salira">
+        <svg viewBox="0 0 32 32" width="30" height="30" fill="#fff" aria-hidden="true"><path d="M16 3C9.4 3 4 8.3 4 14.9c0 2.6.8 5 2.3 7L4.6 29l7.3-1.9a11.9 11.9 0 0 0 4.1.7c6.6 0 12-5.3 12-11.9S22.6 3 16 3zm0 21.7a9.7 9.7 0 0 1-4.9-1.3l-.4-.2-3.6 1 1-3.5-.2-.4a9.7 9.7 0 1 1 8.1 4.4zm5.3-7.2c-.3-.1-1.7-.8-2-.9-.3-.1-.5-.1-.7.1l-.9 1.1c-.2.2-.3.2-.6.1a8 8 0 0 1-3.9-3.4c-.3-.5.3-.5.8-1.6.1-.2 0-.4 0-.5l-.9-2.2c-.2-.6-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4-.3.3-1 1-1 2.5s1.1 2.9 1.2 3.1c.1.2 2.1 3.3 5.2 4.6.7.3 1.3.5 1.7.6.7.2 1.4.2 1.9.1.6-.1 1.7-.7 2-1.4.2-.7.2-1.3.1-1.4 0-.2-.2-.2-.5-.4z"/></svg>
+      </a>
     </div>
   )
 }

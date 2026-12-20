@@ -57,6 +57,8 @@ func (s *Server) GetSettings(w http.ResponseWriter, r *http.Request) {
 		"ticket_print_mode":          printer.TicketPrintMode,
 		"maintenance_mode":           db.GetSetting(s.DB, "maintenance_mode", "0") == "1",
 		"tabehodai_price":            tabehodaiPriceSetting(s),
+		"restaurant_phone":           db.GetSetting(s.DB, "restaurant_phone", "080-2210-4889"),
+		"restaurant_address":         db.GetSetting(s.DB, "restaurant_address", "4235-5 Daimachi, Moka, Tochigi 321-4306"),
 	})
 }
 
@@ -209,6 +211,8 @@ func (s *Server) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 		TaxEnabled  *bool   `json:"tax_enabled"`
 		TaxPercent  *int    `json:"tax_percent"`
 		TaxLabel    *string `json:"tax_label"`
+		RestaurantPhone   *string `json:"restaurant_phone"`
+		RestaurantAddress *string `json:"restaurant_address"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -250,6 +254,18 @@ func (s *Server) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := db.SetSetting(s.DB, "tax_label", *body.TaxLabel); err != nil {
+			writeError(w, http.StatusInternalServerError, "gagal menyimpan pengaturan")
+			return
+		}
+	}
+	if body.RestaurantPhone != nil {
+		if err := db.SetSetting(s.DB, "restaurant_phone", strings.TrimSpace(*body.RestaurantPhone)); err != nil {
+			writeError(w, http.StatusInternalServerError, "gagal menyimpan pengaturan")
+			return
+		}
+	}
+	if body.RestaurantAddress != nil {
+		if err := db.SetSetting(s.DB, "restaurant_address", strings.TrimSpace(*body.RestaurantAddress)); err != nil {
 			writeError(w, http.StatusInternalServerError, "gagal menyimpan pengaturan")
 			return
 		}
