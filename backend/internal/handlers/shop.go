@@ -268,14 +268,29 @@ func (s *Server) CreateShopSale(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if body.IdemKey != "" {
-		var eid int64; var ecode string; var esub, etax, etotal, epaid, echange int; var ecreated string
+	if body.IdemKey == "" {
+		writeError(w, http.StatusBadRequest, idemKeyRequiredMsg)
+		return
+	}
+	{
+		var eid int64
+		var ecode string
+		var esub, etax, etotal, epaid, echange int
+		var ecreated string
 		err := s.DB.QueryRow(`SELECT id, code, subtotal, tax_amount, total, amount_paid, change_amount, created_at FROM shop_sales WHERE idempotency_key = ?`, body.IdemKey).
 			Scan(&eid, &ecode, &esub, &etax, &etotal, &epaid, &echange, &ecreated)
 		if err == nil {
 			eitems := []ShopSaleItem{}
 			rows, _ := s.DB.Query("SELECT product_id, name_snapshot, price_snapshot, qty, subtotal FROM shop_sale_items WHERE sale_id = ?", eid)
-			if rows != nil { for rows.Next() { var it ShopSaleItem; if rows.Scan(&it.ProductID, &it.Name, &it.Price, &it.Qty, &it.Subtotal) == nil { eitems = append(eitems, it) } }; rows.Close() }
+			if rows != nil {
+				for rows.Next() {
+					var it ShopSaleItem
+					if rows.Scan(&it.ProductID, &it.Name, &it.Price, &it.Qty, &it.Subtotal) == nil {
+						eitems = append(eitems, it)
+					}
+				}
+				rows.Close()
+			}
 			writeJSON(w, http.StatusCreated, map[string]any{"id": eid, "code": ecode, "source": "toko", "items": eitems, "subtotal": esub, "tax_amount": etax, "total": etotal, "amount_paid": epaid, "change": echange, "created_at": ecreated, "duplicate": true})
 			return
 		}
@@ -360,6 +375,33 @@ func (s *Server) CreateShopSale(w http.ResponseWriter, r *http.Request) {
 		tmpCode, subtotal, taxPercent, boolInt(taxEnabled), taxAmount, total,
 		body.AmountPaid, change, user.ID, now, nullStr(body.IdemKey))
 	if err != nil {
+		if isUniqueErr(err) {
+			// Request bersamaan dengan kunci yang sama sudah
+			// tercatat: batalkan transaksi ini (stok kembali)
+			// lalu kembalikan penjualan yang sudah ada.
+			_ = tx.Rollback()
+			var eid int64
+			var ecode string
+			var esub, etax, etotal, epaid, echange int
+			var ecreated string
+			qerr := s.DB.QueryRow(`SELECT id, code, subtotal, tax_amount, total, amount_paid, change_amount, created_at FROM shop_sales WHERE idempotency_key = ?`, body.IdemKey).
+				Scan(&eid, &ecode, &esub, &etax, &etotal, &epaid, &echange, &ecreated)
+			if qerr == nil {
+				eitems := []ShopSaleItem{}
+				rows, _ := s.DB.Query("SELECT product_id, name_snapshot, price_snapshot, qty, subtotal FROM shop_sale_items WHERE sale_id = ?", eid)
+				if rows != nil {
+					for rows.Next() {
+						var it ShopSaleItem
+						if rows.Scan(&it.ProductID, &it.Name, &it.Price, &it.Qty, &it.Subtotal) == nil {
+							eitems = append(eitems, it)
+						}
+					}
+					rows.Close()
+				}
+				writeJSON(w, http.StatusCreated, map[string]any{"id": eid, "code": ecode, "source": "toko", "items": eitems, "subtotal": esub, "tax_amount": etax, "total": etotal, "amount_paid": epaid, "change": echange, "created_at": ecreated, "duplicate": true})
+				return
+			}
+		}
 		writeError(w, http.StatusInternalServerError, "gagal menyimpan penjualan toko")
 		return
 	}

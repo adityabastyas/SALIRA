@@ -158,7 +158,8 @@ func orderErr(err error) (int, string) {
 		strings.Contains(msg, "tidak aktif"), strings.Contains(msg, "dinonaktifkan"),
 		strings.Contains(msg, "sudah selesai"),
 		strings.Contains(msg, "varian"),
-		strings.Contains(msg, "item kosong"), strings.Contains(msg, "qty"):
+		strings.Contains(msg, "item kosong"), strings.Contains(msg, "qty"),
+		strings.Contains(msg, "refresh halaman"):
 		return http.StatusBadRequest, msg
 	default:
 		return http.StatusInternalServerError, msg
@@ -168,7 +169,10 @@ func orderErr(err error) (int, string) {
 // createOrder adalah inti pembuatan pesanan, dipakai pelanggan & kasir manual.
 // sendToKitchen=false hanya untuk pesanan manual yang langsung siap dibayar.
 func (s *Server) createOrder(body createOrderInput, source string, sendToKitchen bool) (*Order, error) {
-	if body.IdemKey != "" {
+	if body.IdemKey == "" {
+		return nil, fmt.Errorf("%s", idemKeyRequiredMsg)
+	}
+	{
 		var eid int64
 		if err := s.DB.QueryRow("SELECT id FROM orders WHERE idempotency_key = ?", body.IdemKey).Scan(&eid); err == nil {
 			return s.getOrder(eid)
@@ -193,8 +197,14 @@ func (s *Server) createOrder(body createOrderInput, source string, sendToKitchen
 	// Ulangi sampai bill_code unik (jarang bentrok, tapi aman untuk demo).
 	for attempt := 0; attempt < 5; attempt++ {
 		order, err := s.createOrderOnce(body, source, sendToKitchen, enabled, percent)
-		if err != nil && strings.Contains(err.Error(), "UNIQUE") {
-			continue
+		if err != nil && isUniqueErr(err) {
+			// Bentrok bisa dari kunci anti-dobel (request bersamaan
+			// yang sama): kembalikan order yang sudah tercatat.
+			var eid int64
+			if qerr := s.DB.QueryRow("SELECT id FROM orders WHERE idempotency_key = ?", body.IdemKey).Scan(&eid); qerr == nil {
+				return s.getOrder(eid)
+			}
+			continue // bentrok bill_code: coba nomor berikutnya
 		}
 		return order, err
 	}
@@ -243,7 +253,9 @@ func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKit
 	prepared := []preparedItem{}
 	subtotal := 0
 	qtyByMenu := map[int64]int{}
-	for _, item := range body.Items { qtyByMenu[item.MenuID] += item.Qty }
+	for _, item := range body.Items {
+		qtyByMenu[item.MenuID] += item.Qty
+	}
 	for _, item := range body.Items {
 		if item.Qty <= 0 {
 			return nil, fmt.Errorf("qty harus lebih dari 0")
@@ -567,8 +579,15 @@ func (s *Server) UpdateOrderStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "tidak bisa mengubah status dari "+current+" ke "+body.Status)
 		return
 	}
-	if _, err := s.DB.Exec("UPDATE orders SET status = ? WHERE id = ?", body.Status, id); err != nil {
+	// Update bersyarat status awal: order yang barusan lunas/batal
+	// tidak boleh hidup lagi karena klik dapur yang bersamaan.
+	res, err := s.DB.Exec("UPDATE orders SET status = ? WHERE id = ? AND status = ?", body.Status, id, current)
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "gagal mengubah status")
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		writeError(w, http.StatusConflict, "status pesanan sudah berubah, muat ulang lalu coba lagi")
 		return
 	}
 	o, _ := s.getOrder(id)

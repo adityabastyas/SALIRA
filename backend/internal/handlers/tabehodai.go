@@ -51,8 +51,8 @@ type TabehodaiSale struct {
 // POST /api/tabehodai — staf. Daftar + bayar di awal.
 func (s *Server) CreateTabehodai(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		People         int `json:"people"`
-		PricePerPerson int `json:"price_per_person"`
+		People         int    `json:"people"`
+		PricePerPerson int    `json:"price_per_person"`
 		AmountPaid     int    `json:"amount_paid"`
 		IdemKey        string `json:"idempotency_key"`
 		Items          []struct {
@@ -64,11 +64,19 @@ func (s *Server) CreateTabehodai(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if body.IdemKey != "" {
+	if body.IdemKey == "" {
+		writeError(w, http.StatusBadRequest, idemKeyRequiredMsg)
+		return
+	}
+	{
 		var ex TabehodaiSale
 		err := s.DB.QueryRow(`SELECT id, code, people, price_per_person, total, amount_paid, change_amount, started_at, ends_at, created_at FROM tabehodai_sales WHERE idempotency_key = ?`, body.IdemKey).
 			Scan(&ex.ID, &ex.Code, &ex.People, &ex.PricePerPerson, &ex.Total, &ex.AmountPaid, &ex.Change, &ex.StartedAt, &ex.EndsAt, &ex.CreatedAt)
-		if err == nil { ex.Items = []TabehodaiItem{}; writeJSON(w, http.StatusCreated, ex); return }
+		if err == nil {
+			ex.Items = []TabehodaiItem{}
+			writeJSON(w, http.StatusCreated, ex)
+			return
+		}
 	}
 	if body.People < 1 || body.People > 100 {
 		writeError(w, http.StatusBadRequest, "jumlah orang harus 1-100")
@@ -146,6 +154,22 @@ func (s *Server) CreateTabehodai(w http.ResponseWriter, r *http.Request) {
 		code, body.People, price, total, body.AmountPaid, body.AmountPaid-total,
 		currentUser(r).ID, started, ends, nowStr(), nullStr(body.IdemKey))
 	if err != nil {
+		if isUniqueErr(err) {
+			// Request bersamaan dengan kunci yang sama sudah
+			// tercatat: kembalikan stok yang barusan dikurangi
+			// di request ini, lalu kembalikan sale yang ada.
+			for _, d := range decs {
+				_, _ = s.DB.Exec("UPDATE shop_products SET stock = stock + ? WHERE id = ? AND stock >= 0", d.qty, d.id)
+			}
+			var ex TabehodaiSale
+			qerr := s.DB.QueryRow(`SELECT id, code, people, price_per_person, total, amount_paid, change_amount, started_at, ends_at, created_at FROM tabehodai_sales WHERE idempotency_key = ?`, body.IdemKey).
+				Scan(&ex.ID, &ex.Code, &ex.People, &ex.PricePerPerson, &ex.Total, &ex.AmountPaid, &ex.Change, &ex.StartedAt, &ex.EndsAt, &ex.CreatedAt)
+			if qerr == nil {
+				ex.Items = []TabehodaiItem{}
+				writeJSON(w, http.StatusCreated, ex)
+				return
+			}
+		}
 		writeError(w, http.StatusInternalServerError, "gagal menyimpan tabehodai")
 		return
 	}

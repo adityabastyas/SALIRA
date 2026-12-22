@@ -285,6 +285,51 @@ export default function AdminPage() {
     setAuth(null)
     setUsername('')
     setPassword('')
+    setTab('meja')
+    setNotice(''); setActionError(''); setLoadError(''); setConfirmDialog(null)
+    setMaintenancePopup(null)
+    // Form meja/menu/toko
+    setTableNumber(''); setTableName(''); setEditingTableId(null); setEditingTableName('')
+    setMenuSearch(''); setMenuCategory('all'); setMenuForm(null); setMenuFormError('')
+    setMenuPhotoFile(null); setMenuPhotoPreview(''); setMenuPhotoRemoved(false)
+    setShopForm({ id: null, category_id: '', name: '', price: '', stock: '-1', image_url: '', is_active: true })
+    setNewShopCategory(''); setCategoryPopup(null); setNewCategoryName('')
+    setShopPopup(''); setShopPhotoKey((k) => k + 1)
+    setShopSearch(''); setShopFilterCategory('all'); setShopFilterStatus('all'); setShopFilterStock('all')
+    // History + filter
+    setHistory([]); setHistoryError(''); setHistoryOpen({})
+    setHistoryMode('semua'); setHistoryDay(''); setHistoryMonth(''); setHistoryYear('')
+    setHistoryFrom(''); setHistoryTo(''); setHistoryTable('')
+    // Draft pengaturan yang belum disimpan tidak diwariskan ke admin
+    // berikutnya; login berikutnya memuat nilai sah dari server.
+    setSettings(null)
+    setSettingsForm({
+      routing_mode: 'keduanya',
+      tax_enabled: true,
+      taxPercentText: '10',
+      restaurant_phone: '',
+      restaurant_address: '',
+      tax_label: 'Tax',
+    })
+    setPrinterForm({
+      printer_enabled: true,
+      printer_mode: 'gabung',
+      cashier_printer_enabled: true,
+      cashier_printer_model: 'HS-KH80UL',
+      cashier_printer_connection: 'usb',
+      cashier_printer_width_mm: 80,
+      kitchen_printer_enabled: false,
+      kitchen_printer_model: '',
+      kitchen_printer_connection: 'usb',
+      kitchen_printer_width_mm: 80,
+      drawer_enabled: true,
+      ticket_print_mode: 'gabung',
+    })
+    // User + password
+    setNewUsername(''); setNewPassword(''); setNewRole('kasir'); setRoleDrafts({})
+    setResetTargetId(null); setResetPassword('')
+    setCurrentPassword(''); setNewOwnPassword(''); setConfirmOwnPassword('')
+    setLoginError('')
   }
 
   function showError(err) {
@@ -293,9 +338,14 @@ export default function AdminPage() {
 
   // Rentang tanggal (YYYY-MM-DD) dari mode filter history yang dipilih.
   function historyRange() {
-    if (historyMode === 'hari' && historyDay) return { from: historyDay, to: historyDay }
-    if (historyMode === 'minggu' && historyDay) {
-      const d = new Date(`${historyDay}T00:00:00`)
+    // Mode hari/minggu/bulan/tahun tanpa tanggal TIDAK berarti semua
+    // history: pakai periode berjalan (hari/bulan/tahun ini, lokal).
+    const now = new Date()
+    const pad0 = (n) => String(n).padStart(2, '0')
+    const today = `${now.getFullYear()}-${pad0(now.getMonth() + 1)}-${pad0(now.getDate())}`
+    if (historyMode === 'hari') { const day = historyDay || today; return { from: day, to: day } }
+    if (historyMode === 'minggu') {
+      const d = new Date(`${historyDay || today}T00:00:00`)
       const day = (d.getDay() + 6) % 7 // Senin = 0
       const monday = new Date(d)
       monday.setDate(d.getDate() - day)
@@ -308,14 +358,15 @@ export default function AdminPage() {
       const fmt = (x) => `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`
       return { from: fmt(monday), to: fmt(sunday) }
     }
-    if (historyMode === 'bulan' && historyMonth) {
-      const [y, m] = historyMonth.split('-').map(Number)
+    if (historyMode === 'bulan') {
+      const [y, m] = (historyMonth || today.slice(0, 7)).split('-').map(Number)
       const last = new Date(y, m, 0).getDate()
       const pad = (n) => String(n).padStart(2, '0')
       return { from: `${y}-${pad(m)}-01`, to: `${y}-${pad(m)}-${pad(last)}` }
     }
-    if (historyMode === 'tahun' && historyYear) {
-      return { from: `${historyYear}-01-01`, to: `${historyYear}-12-31` }
+    if (historyMode === 'tahun') {
+      const year = historyYear || String(now.getFullYear())
+      return { from: `${year}-01-01`, to: `${year}-12-31` }
     }
     if (historyMode === 'rentang') return { from: historyFrom || undefined, to: historyTo || undefined }
     return {}
@@ -944,6 +995,7 @@ export default function AdminPage() {
       setRoleDrafts(Object.fromEntries(freshUsers.map((u) => [u.id, u.role])))
       setNewUsername('')
       setNewPassword('')
+      setNewRole('kasir')
       setNotice(`User ${newUsername.trim()} (${newRole}) ditambahkan.`)
     } catch (err) {
       showError(err)
@@ -2090,12 +2142,12 @@ export default function AdminPage() {
               <input type="text" autoFocus value={newCategoryName} onChange={(e) => setNewCategoryName(e.target.value)} placeholder="Contoh: Minuman" />
             </label>
             <div className="admin-row-actions">
-              <button type="button" onClick={() => setCategoryPopup(null)}>Batal</button>
+              <button type="button" onClick={() => { setCategoryPopup(null); setNewCategoryName('') }}>Batal</button>
               <button type="button" className="admin-login-button" disabled={!newCategoryName.trim()} onClick={async () => {
                 try {
                   if (categoryPopup === 'menu') { await createCategory(newCategoryName.trim()); setCategories(await getCategories()) }
                   else { await createShopCategory(newCategoryName.trim()); await loadShop() }
-                  setCategoryPopup(null)
+                  setCategoryPopup(null); setNewCategoryName('')
                 } catch (err) { showError(err) }
               }}>Simpan Kategori</button>
             </div>

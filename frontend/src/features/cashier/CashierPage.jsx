@@ -7,7 +7,8 @@ import {
   clearStaffAuth,
   createManualOrder,
   createShopSale,
-  newIdemKey,
+  persistentIdemKey,
+  clearIdemKey,
   createTabehodai,
   quickCreateShopProduct,
   setMaintenanceMode,
@@ -137,9 +138,9 @@ export default function CashierPage() {
   const [shopCart, setShopCart] = useState({}) // product_id -> qty
   const [shopPaidText, setShopPaidText] = useState('')
   const [shopBusy, setShopBusy] = useState(false)
-  const shopIdemRef = useRef('')
-  const hodaiIdemRef = useRef('')
-  const manualIdemRef = useRef('')
+  // Konfirmasi ringkasan sebelum Toko/Tabehodai/Manual tercatat:
+  // {kind, title, message, confirmLabel, payload?} atau null.
+  const [saleConfirm, setSaleConfirm] = useState(null)
   const [shopMessage, setShopMessage] = useState('')
   const [shopError, setShopError] = useState('')
   const [quickName, setQuickName] = useState('')
@@ -233,6 +234,7 @@ export default function CashierPage() {
   const [rekapLoading, setRekapLoading] = useState(null)
   const [historyOpen, setHistoryOpen] = useState({})
   const [shopSearch, setShopSearch] = useState('')
+  const [hodaiSearch, setHodaiSearch] = useState('')
   const [hodaiCategory, setHodaiCategory] = useState('all')
   const [historySearch, setHistorySearch] = useState('')
   const [rekapMessage, setRekapMessage] = useState('')
@@ -283,9 +285,14 @@ export default function CashierPage() {
   }, [])
 
   function historyRange() {
-    if (historyMode === 'hari' && historyDay) return { from: historyDay, to: historyDay }
-    if (historyMode === 'minggu' && historyDay) {
-      const d = new Date(`${historyDay}T00:00:00`)
+    // Mode hari/minggu/bulan/tahun tanpa tanggal TIDAK berarti semua
+    // history: pakai periode berjalan (hari/bulan/tahun ini, lokal).
+    const now = new Date()
+    const pad0 = (n) => String(n).padStart(2, '0')
+    const today = `${now.getFullYear()}-${pad0(now.getMonth() + 1)}-${pad0(now.getDate())}`
+    if (historyMode === 'hari') { const day = historyDay || today; return { from: day, to: day } }
+    if (historyMode === 'minggu') {
+      const d = new Date(`${historyDay || today}T00:00:00`)
       const day = (d.getDay() + 6) % 7
       const monday = new Date(d)
       monday.setDate(d.getDate() - day)
@@ -298,14 +305,15 @@ export default function CashierPage() {
       const fmt = (x) => `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`
       return { from: fmt(monday), to: fmt(sunday) }
     }
-    if (historyMode === 'bulan' && historyMonth) {
-      const [y, m] = historyMonth.split('-').map(Number)
+    if (historyMode === 'bulan') {
+      const [y, m] = (historyMonth || today.slice(0, 7)).split('-').map(Number)
       const last = new Date(y, m, 0).getDate()
       const pad = (n) => String(n).padStart(2, '0')
       return { from: `${y}-${pad(m)}-01`, to: `${y}-${pad(m)}-${pad(last)}` }
     }
-    if (historyMode === 'tahun' && historyYear) {
-      return { from: `${historyYear}-01-01`, to: `${historyYear}-12-31` }
+    if (historyMode === 'tahun') {
+      const year = historyYear || String(now.getFullYear())
+      return { from: `${year}-01-01`, to: `${year}-12-31` }
     }
     if (historyMode === 'rentang') return { from: historyFrom || undefined, to: historyTo || undefined }
     return {}
@@ -548,23 +556,38 @@ export default function CashierPage() {
       return next
     })
   }
-  async function handleShopPay() {
+  function handleShopPay() {
     if (shopLines.length === 0 || shopBusy) return
     if (shopPaid < shopTotal) {
       setShopError(`Uang kurang ${formatYen(shopTotal - shopPaid)}.`)
       return
     }
+    const lines = shopLines.map((l) => `${l.name} x ${l.qty} = ${formatYen(l.subtotal)}`).join('\n')
+    setSaleConfirm({
+      kind: 'shop',
+      title: 'Catat penjualan toko?',
+      message: `${lines}\nTotal: ${formatYen(shopTotal)}\nDibayar: ${formatYen(shopPaid)}\nKembalian: ${formatYen(shopPaid - shopTotal)}`,
+      confirmLabel: 'Ya, catat & bayar',
+    })
+  }
+  async function confirmShopPay() {
+    setSaleConfirm(null)
     setShopBusy(true); setShopError(''); setShopMessage('')
     try {
       const sale = await createShopSale(
-        shopLines.map((l) => ({ product_id: l.id, qty: l.qty })), shopPaid, shopIdemRef.current || (shopIdemRef.current = newIdemKey()))
+        shopLines.map((l) => ({ product_id: l.id, qty: l.qty })), shopPaid, persistentIdemKey('shop'))
+      // Sukses terkonfirmasi: kunci baru dibersihkan di sini.
+      clearIdemKey('shop')
       if (settings?.printer_enabled && settings?.cashier_printer_enabled) {
         void printShopReceipt(sale, new Date().toLocaleString('id-ID'),
           { kickDrawer: Boolean(settings?.drawer_enabled) })
       }
       setShopMessage(`Penjualan toko ${sale.code} lunas. Total ${formatYen(sale.total)}, kembalian ${formatYen(sale.change)}.`)
-      setShopCart({}); setShopPaidText(''); shopIdemRef.current = ''
-      setShopProducts(await getShopProducts())
+      setShopCart({}); setShopPaidText('')
+      setShopSearch(''); setShopCategory('all')
+      setQuickName(''); setQuickPrice(''); setQuickQty(1)
+      // Muat ulang produk terpisah: gagal muat ulang bukan gagal transaksi.
+      try { setShopProducts(await getShopProducts()) } catch { /* transaksi sudah tercatat */ }
     } catch (err) {
       if (!handleAuthError(err)) setShopError(err.message)
     } finally { setShopBusy(false) }
@@ -773,13 +796,39 @@ export default function CashierPage() {
 
   function handleLogout() {
     clearStaffAuth()
+    // Sesi staf berikutnya tidak boleh mewarisi kunci anti-dobel transaksi
+    // sebelumnya; transaksi berbeda bisa dikira duplikat transaksi lama.
+    clearIdemKey('shop')
+    clearIdemKey('tabehodai')
+    clearIdemKey('manual')
     setAuth(null)
-    setBills([])
-    setSelectedBill(null)
-    setHistory([])
-    setManualLines([])
+    setUsername(''); setPassword('')
+    setTab('bills')
+    setMaintenancePopup(null)
+    // Toko + Produk Baru
+    setShopCart({}); setShopPaidText(''); setShopCategory('all'); setShopSearch('')
+    setShopMessage(''); setShopError(''); setSaleConfirm(null)
+    setQuickName(''); setQuickPrice(''); setQuickQty(1)
+    // Tabehodai
+    setHodaiCart({}); setHodaiPeople(1); setHodaiPaid(''); setHodaiPrice('')
+    setHodaiSearch(''); setHodaiCategory('all'); setHodaiMsg('')
+    // Tagihan + bayar
+    setBills([]); setBillsReady(false); setBillCodeInput(''); setSelectedBill(null)
+    setBillError(''); setAmountText('')
+    setTaxEnabled(settings?.tax_enabled ?? true); setTaxPercent(settings?.tax_percent ?? 10); setTaxNote('')
+    setPayError(''); setPayConfirm(false); setUnlockConfirm(false)
+    setLastPayment(null); setLastReceipt(null); setReceiptNotice('')
+    // Manual
+    setManualLines([]); setManualTableId(''); setManualSearch(''); setManualCategoryId('all')
+    setSendToKitchen(true); setManualCartOpen(false); setManualError(''); setManualSuccess(null)
+    setModalMenu(null); setModalQty(1); setModalNote(''); setModalSelections({})
+    // History + filter
+    setHistory([]); setHistoryError(''); setHistoryTable(''); setHistoryFrom(''); setHistoryTo('')
+    setHistoryMode('semua'); setHistoryDay(''); setHistoryMonth(''); setHistoryYear('')
+    setHistoryOpen({}); setHistorySearch(''); setRekapMessage('')
     setPrinterDraft(null)
     setPrinterMessage('')
+    setLoadError('')
     setLoginError('')
   }
 
@@ -902,9 +951,22 @@ export default function CashierPage() {
     )
   }
 
-  async function submitManualOrder() {
+  function submitManualOrder() {
     const tableId = Number(manualTableId)
     if (!tableId || manualLines.length === 0 || creatingManual) return
+    const table = tables.find((tb) => tb.id === tableId)
+    const lines = manualLines.map((l) => `${l.name} x ${l.qty} = ${formatYen(l.unitPrice * l.qty)}`).join('\n')
+    setSaleConfirm({
+      kind: 'manual',
+      title: 'Buat pesanan manual?',
+      message: `Meja ${table ? table.number : tableId}${sendToKitchen ? ' (dikirim ke dapur)' : ' (langsung siap dibayar)'}\n${lines}\nSubtotal: ${formatYen(manualSubtotal)} (Tax dihitung server)`,
+      confirmLabel: 'Ya, buat pesanan',
+    })
+  }
+  async function confirmManualOrder() {
+    const tableId = Number(manualTableId)
+    if (!tableId || manualLines.length === 0 || creatingManual) return
+    setSaleConfirm(null)
     setCreatingManual(true)
     setManualError('')
     setManualSuccess(null)
@@ -918,18 +980,46 @@ export default function CashierPage() {
           variant_option_ids: line.optionIds,
         })),
         sendToKitchen,
-        idemKey: manualIdemRef.current || (manualIdemRef.current = newIdemKey()),
+        idemKey: persistentIdemKey('manual'),
       })
+      clearIdemKey('manual')
       setManualSuccess(order)
-      setManualLines([]); manualIdemRef.current = ''
-      await loadData()
-      const freshMenu = await getMenu()
-      setMenu(freshMenu)
+      setManualLines([])
+      setManualTableId('')
+      setManualSearch('')
+      setManualCategoryId('all')
+      setSendToKitchen(true)
+      setManualCartOpen(false)
+      // Muat ulang terpisah: gagal muat ulang bukan gagal transaksi.
+      try { await loadData(); setMenu(await getMenu()) } catch { /* pesanan sudah tercatat */ }
     } catch (err) {
       if (!handleAuthError(err)) setManualError(err.message)
     } finally {
       setCreatingManual(false)
     }
+  }
+
+  async function confirmTabehodai(payload) {
+    setSaleConfirm(null)
+    setHodaiBusy(true); setHodaiMsg('')
+    try {
+      const sale = await createTabehodai(payload.people, payload.paid, payload.price, payload.items, persistentIdemKey('tabehodai'))
+      clearIdemKey('tabehodai')
+      const fmt = (iso) => new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+      setHodaiMsg(`${sale.code}: ${sale.people} orang, mulai ${fmt(sale.started_at)}, selesai ${fmt(sale.ends_at)}. Kembalian ${formatYen(sale.change)}.`)
+      void printTabehodaiReceipt(sale, new Date().toLocaleString('id-ID'), { kickDrawer: true })
+      setHodaiPaid(''); setHodaiPeople(1); setHodaiCart({}); setHodaiPrice('')
+      setHodaiSearch(''); setHodaiCategory('all')
+      setSettings((prev) => ({ ...prev, tabehodai_price: payload.price }))
+      getActiveTabehodai().then(setHodaiActive).catch(() => {})
+      getShopProducts().then(setShopProducts).catch(() => {})
+    } catch (err) { setHodaiMsg(err.message) } finally { setHodaiBusy(false) }
+  }
+  function confirmSale() {
+    if (!saleConfirm) return
+    if (saleConfirm.kind === 'shop') void confirmShopPay()
+    else if (saleConfirm.kind === 'manual') void confirmManualOrder()
+    else if (saleConfirm.kind === 'tabehodai') void confirmTabehodai(saleConfirm.payload)
   }
 
   if (!auth) {
@@ -1658,7 +1748,7 @@ export default function CashierPage() {
             </label>
             <h3>Tambahan Barang Toko</h3>
             <label className="cashier-field"><span>Cari barang</span>
-              <input type="search" value={shopSearch} onChange={(e) => setShopSearch(e.target.value)} placeholder="Ketik nama barang" />
+              <input type="search" value={hodaiSearch} onChange={(e) => setHodaiSearch(e.target.value)} placeholder="Ketik nama barang" />
             </label>
             <div className="cashier-row-actions">
               <button type="button" className={hodaiCategory === 'all' ? 'cashier-tab cashier-tab--active' : 'cashier-tab'} onClick={() => setHodaiCategory('all')}>Semua</button>
@@ -1668,7 +1758,7 @@ export default function CashierPage() {
             </div>
             <div className="shop-grid">
               {shopProducts
-                .filter((p) => (hodaiCategory === 'all' || p.category_id === hodaiCategory) && p.name.toLowerCase().includes(shopSearch.trim().toLowerCase()))
+                .filter((p) => (hodaiCategory === 'all' || p.category_id === hodaiCategory) && p.name.toLowerCase().includes(hodaiSearch.trim().toLowerCase()))
                 .map((p) => (
                   <ProductCard key={p.id} p={p} qty={hodaiCart[p.id] || 0}
                     onAdd={() => setHodaiCart((prev) => ({ ...prev, [p.id]: (prev[p.id] || 0) + 1 }))}
@@ -1704,19 +1794,20 @@ export default function CashierPage() {
             )}
             {hodaiMsg && <p className="cashier-alert cashier-alert--success" role="status">{hodaiMsg}</p>}
             <button type="button" className="cashier-pay-button cashier-sticky-pay" disabled={hodaiBusy}
-              onClick={async () => {
-                setHodaiBusy(true); setHodaiMsg('')
-                try {
-                  const items = extrasLines.map((p) => ({ product_id: p.id, qty: hodaiCart[p.id] }))
-                  const sale = await createTabehodai(hodaiPeople, Number(hodaiPaid || total), price, items, hodaiIdemRef.current || (hodaiIdemRef.current = newIdemKey()))
-                  const fmt = (iso) => new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-                  setHodaiMsg(`${sale.code}: ${sale.people} orang, mulai ${fmt(sale.started_at)}, selesai ${fmt(sale.ends_at)}. Kembalian ${formatYen(sale.change)}.`)
-                  void printTabehodaiReceipt(sale, new Date().toLocaleString('id-ID'), { kickDrawer: true })
-                  setHodaiPaid(''); setHodaiPeople(1); setHodaiCart({}); hodaiIdemRef.current = ''
-                  setSettings((prev) => ({ ...prev, tabehodai_price: price }))
-                  getActiveTabehodai().then(setHodaiActive).catch(() => {})
-                  getShopProducts().then(setShopProducts).catch(() => {})
-                } catch (err) { setHodaiMsg(err.message) } finally { setHodaiBusy(false) }
+              onClick={() => {
+                // Uang kosong TIDAK dianggap uang pas: wajib isi
+                // nominal atau tekan tombol Uang Pas dulu.
+                if (hodaiPaid === '') { setHodaiMsg('Isi uang dibayar dulu, atau tekan Uang Pas.'); return }
+                if (Number(hodaiPaid) < total) { setHodaiMsg(`Uang kurang ${formatYen(total - Number(hodaiPaid))}.`); return }
+                const items = extrasLines.map((p) => ({ product_id: p.id, qty: hodaiCart[p.id] }))
+                const extraLines = extrasLines.map((p) => `${p.name} x ${hodaiCart[p.id]} = ${formatYen(p.price * hodaiCart[p.id])}`).join('\n')
+                setSaleConfirm({
+                  kind: 'tabehodai',
+                  title: 'Catat tabehodai?',
+                  message: `${hodaiPeople} orang x ${formatYen(price)} = ${formatYen(hodaiPeople * price)}${extraLines ? `\n${extraLines}` : ''}${tax > 0 ? `\nTax barang: ${formatYen(tax)}` : ''}\nTotal: ${formatYen(total)}\nDibayar: ${formatYen(Number(hodaiPaid))}\nKembalian: ${formatYen(Number(hodaiPaid) - total)}`,
+                  confirmLabel: 'Ya, catat & bayar',
+                  payload: { people: hodaiPeople, paid: Number(hodaiPaid), price, items },
+                })
               }}>
               {hodaiBusy ? 'Menyimpan…' : 'Daftar & Bayar Tabehodai'}
             </button>
@@ -2082,6 +2173,16 @@ export default function CashierPage() {
         busy={unlocking}
         onConfirm={confirmUnlock}
         onCancel={() => setUnlockConfirm(false)}
+      />
+      <ConfirmDialog
+        open={!!saleConfirm}
+        title={saleConfirm ? saleConfirm.title : ''}
+        message={saleConfirm ? saleConfirm.message : ''}
+        confirmLabel={saleConfirm ? saleConfirm.confirmLabel : 'Ya, lanjutkan'}
+        cancelLabel="Batal"
+        busy={shopBusy || hodaiBusy || creatingManual}
+        onConfirm={confirmSale}
+        onCancel={() => setSaleConfirm(null)}
       />
       <ConfirmDialog
         open={payConfirm && !!selectedBill && !!payPreview}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { createOrder, newIdemKey, finishTable, formatYen, getCategories, getMenu, getTableOrders, verifyTable, getPublicSettings } from '../../api/client.js'
+import { createOrder, persistentIdemKey, clearIdemKey, finishTable, formatYen, getCategories, getMenu, getTableOrders, verifyTable, getPublicSettings } from '../../api/client.js'
 import MenuPhoto from '../../components/MenuPhoto.jsx'
 import NotFoundPage from '../../components/NotFoundPage.jsx'
 import StaffNavbar from '../../components/StaffNavbar.jsx'
@@ -101,7 +101,6 @@ export default function CustomerPage() {
   const [modalSelections, setModalSelections] = useState({})
 
   const [checkingOut, setCheckingOut] = useState(false)
-  const checkoutIdemRef = useRef('')
   const [maintenance, setMaintenance] = useState(false)
   useEffect(() => {
     const cek = () => getPublicSettings().then((s) => setMaintenance(Boolean(s.maintenance_mode))).catch(() => {})
@@ -185,6 +184,7 @@ export default function CustomerPage() {
         setFinishedPage(true)
       } else {
         // Meja sudah dibayar/dibuka lagi: kunci lokal lama tidak berlaku.
+        const wasFinished = sessionStorage.getItem(storageKey('finished')) === '1'
         sessionStorage.removeItem(storageKey('finished'))
         setFinishedPage(false)
         let myOrders = []
@@ -194,7 +194,38 @@ export default function CustomerPage() {
           myOrders = []
         }
         const joined = sessionStorage.getItem(storageKey('joined')) === '1'
-        if (tableData.has_unpaid && myOrders.length === 0 && !joined) {
+        // Sesi lama selesai bila HP ini pernah menekan Selesai, atau semua
+        // pesanan yang tersimpan di HP ini sudah lunas/batal. Pemeriksaan
+        // kedua tetap jalan walaupun tamu berikutnya sudah punya tagihan
+        // belum lunas: yang dinilai pesanan lama HP ini, bukan seluruh meja.
+        let sessionCleared = false
+        const clearLocalSession = () => {
+          sessionStorage.removeItem(storageKey('cart'))
+          sessionStorage.removeItem(storageKey('orders'))
+          sessionStorage.removeItem(storageKey('joined'))
+          clearIdemKey(`customer-checkout-${tableData.id}`)
+          setCart([])
+          setPlacedOrders([])
+          setSearch('')
+          setCategoryId('all')
+          sessionCleared = true
+        }
+        if (wasFinished) {
+          clearLocalSession()
+        } else if (myOrders.length > 0) {
+          try {
+            const fresh = await getTableOrders(tableData.id, tableKey)
+            const byId = new Map(fresh.map((o) => [o.id, o]))
+            const allTerminal = myOrders.every((o) => {
+              const latest = byId.get(o.id)
+              return latest && (latest.status === 'lunas' || latest.status === 'batal')
+            })
+            if (allTerminal) clearLocalSession()
+          } catch {
+            // Gagal cek status: jangan hapus apa-apa.
+          }
+        }
+        if (tableData.has_unpaid && (sessionCleared || (myOrders.length === 0 && !joined))) {
           setShowJoinGate(true)
         }
       }
@@ -316,6 +347,8 @@ export default function CustomerPage() {
     setCart([])
     setPlacedOrders([])
     setLastSuccess(null)
+    clearIdemKey(`customer-checkout-${table.id}`)
+    sessionStorage.removeItem(storageKey('joined'))
     sessionStorage.setItem(storageKey('finished'), '1')
     setFinishedPage(true)
     setCartSheetOpen(false)
@@ -445,10 +478,11 @@ export default function CustomerPage() {
           note: line.note,
           variant_option_ids: line.optionIds,
         })),
-        idemKey: checkoutIdemRef.current || (checkoutIdemRef.current = newIdemKey()),
+        idemKey: persistentIdemKey(`customer-checkout-${table.id}`),
       })
+      clearIdemKey(`customer-checkout-${table.id}`)
       setPlacedOrders((prev) => [...prev, order])
-      setCart([]); checkoutIdemRef.current = ''
+      setCart([])
       setLastSuccess(order)
       setFinishError('')
       sessionStorage.setItem(storageKey('joined'), '1')
@@ -460,8 +494,8 @@ export default function CustomerPage() {
       setOrderSentDialog(order)
       // Stok berubah setelah checkout, muat ulang menu supaya
       // label "Sisa" dan tombol "Habis" selalu sesuai data terbaru.
-      const freshMenu = await getMenu()
-      setMenu(freshMenu)
+      // Terpisah dari transaksi: gagal muat ulang bukan gagal pesan.
+      try { setMenu(await getMenu()) } catch { /* pesanan sudah terkirim */ }
     } catch (err) {
       setCheckoutError(err.message)
       // Pesanan mungkin gagal karena stok: muat ulang menu juga.

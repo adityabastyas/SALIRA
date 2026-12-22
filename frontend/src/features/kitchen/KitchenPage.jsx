@@ -259,8 +259,12 @@ export default function KitchenPage() {
   function handleLogout() {
     clearStaffAuth()
     setAuth(null)
+    setUsername(''); setPassword('')
     setOrders([])
     setSettings(null)
+    setCancelTarget(null)
+    setActionId(null); setActionError(''); setLoadError(''); setPrintNotice('')
+    setNewOrderIds([])
     setLoginError('')
     previousOrderIds.current = new Set()
   }

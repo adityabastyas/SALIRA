@@ -99,6 +99,31 @@ export function finishTable(tableId, tableKey) {
 // tableKey adalah kode rahasia dari QR meja; backend menolak pesanan
 // kalau kodenya tidak cocok untuk meja itu.
 export function newIdemKey() { return (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random()) }
+
+// Kunci anti-dobel persisten per jenis transaksi di sessionStorage:
+// dibuat sekali, dipakai ulang sesudah refresh/reload tab yang sama,
+// dan hanya dibersihkan setelah transaksi sukses terkonfirmasi.
+// Jadi respons yang hilang di jalan tidak membuat transaksi dobel
+// saat kasir/pelanggan mengulang dari halaman yang sama.
+const idemMemory = {}
+export function persistentIdemKey(kind) {
+  const storageKey = `salira:idem:${kind}`
+  try {
+    let key = sessionStorage.getItem(storageKey)
+    if (!key) {
+      key = newIdemKey()
+      sessionStorage.setItem(storageKey, key)
+    }
+    return key
+  } catch {
+    if (!idemMemory[kind]) idemMemory[kind] = newIdemKey()
+    return idemMemory[kind]
+  }
+}
+export function clearIdemKey(kind) {
+  delete idemMemory[kind]
+  try { sessionStorage.removeItem(`salira:idem:${kind}`) } catch { /* abaikan */ }
+}
 export function createOrder({ tableId, tableKey, items, note = '', idemKey = '' }) {
   return request('/api/orders', {
     method: 'POST',

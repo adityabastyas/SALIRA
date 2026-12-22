@@ -1,10 +1,10 @@
 package handlers
 
 import (
-	"strings"
 	"database/sql"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"salira-backend/internal/db"
@@ -141,12 +141,12 @@ func (s *Server) GetTableBill(w http.ResponseWriter, r *http.Request) {
 // Dipakai oleh POST /api/bills/{bill_code}/pay dan POST /api/orders/{id}/pay.
 func (s *Server) PayBill(w http.ResponseWriter, r *http.Request, tableID int64) {
 	var body struct {
-		AmountPaid int    `json:"amount_paid"`
-		Method     string `json:"method"`
-		TaxPercent *int   `json:"tax_percent"`
-		TaxEnabled *bool  `json:"tax_enabled"`
-		TaxNote    string `json:"tax_note"`
-		ExpectedTotal *int `json:"expected_total"`
+		AmountPaid    int    `json:"amount_paid"`
+		Method        string `json:"method"`
+		TaxPercent    *int   `json:"tax_percent"`
+		TaxEnabled    *bool  `json:"tax_enabled"`
+		TaxNote       string `json:"tax_note"`
+		ExpectedTotal *int   `json:"expected_total"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -281,11 +281,19 @@ func (s *Server) PayByOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var tableID int64
-	if err := s.DB.QueryRow("SELECT table_id FROM orders WHERE id = ?", id).Scan(&tableID); err == sql.ErrNoRows {
+	var status string
+	if err := s.DB.QueryRow("SELECT table_id, status FROM orders WHERE id = ?", id).Scan(&tableID, &status); err == sql.ErrNoRows {
 		writeError(w, http.StatusNotFound, "pesanan tidak ditemukan")
 		return
 	} else if err != nil {
 		writeError(w, http.StatusInternalServerError, "gagal membaca pesanan")
+		return
+	}
+	// Hanya order yang sendirinya belum lunas yang boleh memicu
+	// pembayaran: request basi dari order lama yang sudah lunas
+	// tidak boleh melunasi tagihan tamu berikutnya di meja itu.
+	if status != "baru" && status != "dimasak" && status != "siap" {
+		writeError(w, http.StatusConflict, "pesanan ini sudah lunas atau dibatalkan")
 		return
 	}
 	s.PayBill(w, r, tableID)
@@ -330,17 +338,17 @@ func (s *Server) History(w http.ResponseWriter, r *http.Request) {
 	}
 	if q.Get("from") != "" {
 		if _, err := time.Parse("2006-01-02", q.Get("from")); err == nil {
-			restWhere += " AND substr(p.created_at, 1, 10) >= ?"
+			restWhere += " AND substr(datetime(p.created_at, '+9 hours'), 1, 10) >= ?"
 			args = append(args, q.Get("from"))
-			shopWhere += " AND substr(s.created_at, 1, 10) >= ?"
+			shopWhere += " AND substr(datetime(s.created_at, '+9 hours'), 1, 10) >= ?"
 			shopArgs = append(shopArgs, q.Get("from"))
 		}
 	}
 	if q.Get("to") != "" {
 		if _, err := time.Parse("2006-01-02", q.Get("to")); err == nil {
-			restWhere += " AND substr(p.created_at, 1, 10) <= ?"
+			restWhere += " AND substr(datetime(p.created_at, '+9 hours'), 1, 10) <= ?"
 			args = append(args, q.Get("to"))
-			shopWhere += " AND substr(s.created_at, 1, 10) <= ?"
+			shopWhere += " AND substr(datetime(s.created_at, '+9 hours'), 1, 10) <= ?"
 			shopArgs = append(shopArgs, q.Get("to"))
 		}
 	}
@@ -396,7 +404,7 @@ func (s *Server) History(w http.ResponseWriter, r *http.Request) {
 
 // historyWhere membangun klausa WHERE yang sama untuk membaca dan
 // menghapus history, dari filter ?table= (nomor meja), ?from= dan ?to=
-// (tanggal YYYY-MM-DD, dibandingkan dengan tanggal pembayaran UTC).
+// (tanggal YYYY-MM-DD, dibandingkan dengan tanggal pembayaran JST (created_at UTC +9 jam)).
 // Tanggal yang formatnya salah ditolak, supaya hapus per rentang tidak
 // diam-diam menghapus di luar rentang yang dimaksud.
 func historyWhere(get func(string) string) (string, []any, error) {
@@ -414,14 +422,14 @@ func historyWhere(get func(string) string) (string, []any, error) {
 		if _, err := time.Parse("2006-01-02", get("from")); err != nil {
 			return "", nil, fmt.Errorf("from harus tanggal YYYY-MM-DD")
 		}
-		where += " AND substr(p.created_at, 1, 10) >= ?"
+		where += " AND substr(datetime(p.created_at, '+9 hours'), 1, 10) >= ?"
 		args = append(args, get("from"))
 	}
 	if get("to") != "" {
 		if _, err := time.Parse("2006-01-02", get("to")); err != nil {
 			return "", nil, fmt.Errorf("to harus tanggal YYYY-MM-DD")
 		}
-		where += " AND substr(p.created_at, 1, 10) <= ?"
+		where += " AND substr(datetime(p.created_at, '+9 hours'), 1, 10) <= ?"
 		args = append(args, get("to"))
 	}
 	if get("from") != "" && get("to") != "" && get("from") > get("to") {
@@ -506,15 +514,23 @@ func (s *Server) DeleteHistoryRange(w http.ResponseWriter, r *http.Request) {
 	if get("table") == "" {
 		dateWhere := " WHERE 1=1"
 		dateArgs := []any{}
-		if get("from") != "" { dateWhere += " AND substr(created_at,1,10) >= ?"; dateArgs = append(dateArgs, get("from")) }
-		if get("to") != "" { dateWhere += " AND substr(created_at,1,10) <= ?"; dateArgs = append(dateArgs, get("to")) }
+		if get("from") != "" {
+			dateWhere += " AND substr(datetime(created_at, '+9 hours'),1,10) >= ?"
+			dateArgs = append(dateArgs, get("from"))
+		}
+		if get("to") != "" {
+			dateWhere += " AND substr(datetime(created_at, '+9 hours'),1,10) <= ?"
+			dateArgs = append(dateArgs, get("to"))
+		}
 		_, _ = s.DB.Exec("DELETE FROM shop_sale_items WHERE sale_id IN (SELECT id FROM shop_sales"+dateWhere+")", dateArgs...)
 		if res, err := s.DB.Exec("DELETE FROM shop_sales"+dateWhere, dateArgs...); err == nil {
-			n, _ := res.RowsAffected(); deleted += n
+			n, _ := res.RowsAffected()
+			deleted += n
 		}
 		_, _ = s.DB.Exec("DELETE FROM tabehodai_items WHERE sale_id IN (SELECT id FROM tabehodai_sales"+dateWhere+")", dateArgs...)
 		if res, err := s.DB.Exec("DELETE FROM tabehodai_sales"+dateWhere, dateArgs...); err == nil {
-			n, _ := res.RowsAffected(); deleted += n
+			n, _ := res.RowsAffected()
+			deleted += n
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted, "total": total})
