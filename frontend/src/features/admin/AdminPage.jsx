@@ -50,7 +50,7 @@ import './AdminPage.css'
 // melihat pesan khusus admin dan tombol keluar, tanpa isi Admin.
 // Lima tab: Meja (tambah/ubah nama/nonaktifkan/hapus permanen meja tanpa
 // history + QR), Menu (tambah/ubah/nonaktifkan, varian, stok, upload
-// foto), Pengaturan (routing + Tax + printer & laci), User (tambah user,
+// foto), Pengaturan (routing + pajak konsumsi + printer & laci), User (tambah user,
 // ubah role, nonaktifkan, reset password, ganti password sendiri), dan
 // History (filter hari/minggu/bulan/tahun/rentang + hapus history,
 // admin saja; kasir melihat history tanpa tombol hapus di halaman Kasir).
@@ -81,6 +81,7 @@ function emptyMenuForm(firstCategoryId) {
     stockMode: 'untracked',
     stockText: '',
     is_active: true,
+    tax_rate_type: 'standard',
     image_url: '',
     variants: [],
   }
@@ -97,7 +98,7 @@ export default function AdminPage() {
   // Supermarket kecil: katalog terpisah dari menu restoran.
   const [shopProducts, setShopProducts] = useState([])
   const [shopCategories, setShopCategories] = useState([])
-  const [shopForm, setShopForm] = useState({ id: null, category_id: '', name: '', price: '', stock: '-1', image_url: '', is_active: true })
+  const [shopForm, setShopForm] = useState({ id: null, category_id: '', name: '', price: '', stock: '-1', image_url: '', is_active: true, tax_rate_type: 'reduced' })
   const [newShopCategory, setNewShopCategory] = useState('')
   const [categoryPopup, setCategoryPopup] = useState(null) // 'menu' | 'toko' | null
   const [newCategoryName, setNewCategoryName] = useState('')
@@ -168,10 +169,11 @@ export default function AdminPage() {
   const [settingsForm, setSettingsForm] = useState({
     routing_mode: 'keduanya',
     tax_enabled: true,
+    tax_excluded: true,
     taxPercentText: '10',
+    taxReducedPercentText: '8',
     restaurant_phone: '',
     restaurant_address: '',
-    tax_label: 'Tax',
   })
   const [savingSettings, setSavingSettings] = useState(false)
 
@@ -233,10 +235,11 @@ export default function AdminPage() {
       setSettingsForm({
         routing_mode: freshSettings.routing_mode,
         tax_enabled: freshSettings.tax_enabled,
-        taxPercentText: String(freshSettings.tax_percent),
+        tax_excluded: freshSettings.tax_excluded ?? true,
+        taxPercentText: String(freshSettings.tax_percent_standard ?? freshSettings.tax_percent),
+        taxReducedPercentText: String(freshSettings.tax_percent_reduced ?? 8),
         restaurant_phone: freshSettings.restaurant_phone || '',
         restaurant_address: freshSettings.restaurant_address || '',
-        tax_label: freshSettings.tax_label,
       })
       setPrinterForm({
         printer_enabled: freshSettings.printer_enabled,
@@ -292,7 +295,7 @@ export default function AdminPage() {
     setTableNumber(''); setTableName(''); setEditingTableId(null); setEditingTableName('')
     setMenuSearch(''); setMenuCategory('all'); setMenuForm(null); setMenuFormError('')
     setMenuPhotoFile(null); setMenuPhotoPreview(''); setMenuPhotoRemoved(false)
-    setShopForm({ id: null, category_id: '', name: '', price: '', stock: '-1', image_url: '', is_active: true })
+    setShopForm({ id: null, category_id: '', name: '', price: '', stock: '-1', image_url: '', is_active: true, tax_rate_type: 'reduced' })
     setNewShopCategory(''); setCategoryPopup(null); setNewCategoryName('')
     setShopPopup(''); setShopPhotoKey((k) => k + 1)
     setShopSearch(''); setShopFilterCategory('all'); setShopFilterStatus('all'); setShopFilterStock('all')
@@ -307,9 +310,9 @@ export default function AdminPage() {
       routing_mode: 'keduanya',
       tax_enabled: true,
       taxPercentText: '10',
+      taxReducedPercentText: '8',
       restaurant_phone: '',
       restaurant_address: '',
-      tax_label: 'Tax',
     })
     setPrinterForm({
       printer_enabled: true,
@@ -389,6 +392,7 @@ export default function AdminPage() {
         stock: Number(shopForm.stock),
         image_url: shopForm.image_url.trim(),
         is_active: shopForm.is_active,
+        tax_rate_type: shopForm.tax_rate_type || 'reduced',
       }
       if (!payload.category_id || !payload.name || !(payload.price >= 0)) {
         setActionError('Kategori, nama, dan harga produk toko wajib benar.'); return
@@ -398,7 +402,7 @@ export default function AdminPage() {
       setNotice('Produk toko disimpan.'); setShopPopup('Produk toko disimpan.')
       if (shopPhotoInputRef.current) shopPhotoInputRef.current.value = ''
       setShopPhotoKey((k) => k + 1)
-      setShopForm({ id: null, category_id: shopForm.category_id, name: '', price: '', stock: '-1', image_url: '', is_active: true })
+      setShopForm({ id: null, category_id: shopForm.category_id, name: '', price: '', stock: '-1', image_url: '', is_active: true, tax_rate_type: 'reduced' })
       await loadShop()
     } catch (err) { showError(err) } finally { setShopBusy(false) }
   }
@@ -755,6 +759,7 @@ export default function AdminPage() {
       stockMode: item.stock === -1 ? 'untracked' : 'tracked',
       stockText: item.stock === -1 ? '' : String(item.stock),
       is_active: item.is_active,
+      tax_rate_type: item.tax_rate_type || 'standard',
       image_url: item.image_url || '',
       variants: (item.variants || []).map((v) => ({
         name: v.name,
@@ -853,6 +858,7 @@ export default function AdminPage() {
       image_url: imageUrl,
       stock,
       is_active: menuForm.is_active,
+      tax_rate_type: menuForm.tax_rate_type || 'standard',
       variants,
     }
     setSavingMenu(true)
@@ -909,12 +915,10 @@ export default function AdminPage() {
   async function handleSaveSettings(event) {
     event.preventDefault()
     const percent = Number(settingsForm.taxPercentText)
-    if (!Number.isInteger(percent) || percent < 0 || percent > 100) {
-      setActionError('Tax harus angka 0 sampai 100.')
-      return
-    }
-    if (!settingsForm.tax_label.trim()) {
-      setActionError('Label Tax tidak boleh kosong.')
+    const reducedPercent = Number(settingsForm.taxReducedPercentText)
+    if (!Number.isInteger(percent) || percent < 0 || percent > 100 ||
+        !Number.isInteger(reducedPercent) || reducedPercent < 0 || reducedPercent > 100) {
+      setActionError('Pajak konsumsi harus angka 0 sampai 100.')
       return
     }
     setSavingSettings(true)
@@ -924,8 +928,9 @@ export default function AdminPage() {
       const saved = await updateSettings({
         routing_mode: settingsForm.routing_mode,
         tax_enabled: settingsForm.tax_enabled,
-        tax_percent: percent,
-        tax_label: settingsForm.tax_label.trim(),
+        tax_excluded: settingsForm.tax_excluded,
+        tax_percent_standard: percent,
+        tax_percent_reduced: reducedPercent,
         restaurant_phone: settingsForm.restaurant_phone.trim(),
         restaurant_address: settingsForm.restaurant_address.trim(),
       })
@@ -1447,6 +1452,13 @@ export default function AdminPage() {
                     <input type="text" inputMode="numeric" value={menuForm.priceText} onChange={(e) => setMenuForm({ ...menuForm, priceText: e.target.value })} placeholder="22000" required />
                   </label>
                   <label className="admin-field">
+                    <span>Tarif pajak konsumsi</span>
+                    <select value={menuForm.tax_rate_type || 'standard'} onChange={(e) => setMenuForm({ ...menuForm, tax_rate_type: e.target.value })}>
+                      <option value="standard">Standar {settings?.tax_percent_standard ?? settings?.tax_percent ?? 10}% (makan di tempat)</option>
+                      <option value="reduced">Ringan ※ {settings?.tax_percent_reduced ?? 8}% (軽減税率)</option>
+                    </select>
+                  </label>
+                  <label className="admin-field">
                     <span>Foto (teks URL atau nama file, opsional)</span>
                     {menuPhotoPreview ? (
                       <div className="admin-photo-preview">
@@ -1625,7 +1637,7 @@ export default function AdminPage() {
             {settings && (
               <p className="admin-muted admin-small">
                 Saat ini: {settings.routing_mode === 'dapur' ? 'Dapur saja' : settings.routing_mode === 'kasir' ? 'Kasir saja' : 'Dapur dan kasir'} ·{' '}
-                {settings.tax_label} {settings.tax_enabled ? `${settings.tax_percent}% (aktif)` : '(nonaktif)'}
+                Pajak konsumsi {settings.tax_enabled ? `standar ${settings.tax_percent_standard ?? settings.tax_percent}% · ringan ※ ${settings.tax_percent_reduced ?? 8}% (aktif, ${settings.tax_excluded === false ? 'harga sudah termasuk pajak' : 'harga belum termasuk pajak'})` : '(nonaktif)'}
               </p>
             )}
             <form onSubmit={handleSaveSettings}>
@@ -1649,16 +1661,25 @@ export default function AdminPage() {
               </fieldset>
               <label className="admin-check">
                 <input type="checkbox" checked={settingsForm.tax_enabled} onChange={(e) => setSettingsForm({ ...settingsForm, tax_enabled: e.target.checked })} />
-                Tax aktif (ditambahkan di atas harga menu)
+                Pajak konsumsi aktif
               </label>
+              <label className="admin-check">
+                <input type="checkbox" checked={settingsForm.tax_excluded} onChange={(e) => setSettingsForm({ ...settingsForm, tax_excluded: e.target.checked })} />
+                Harga belum termasuk pajak (pajak ditambahkan di atas harga)
+              </label>
+              <p className="admin-muted admin-small">
+                Tidak dicentang berarti harga sudah termasuk pajak: total bayar sama dengan
+                jumlah harga, struk hanya menulis rincian pajak di dalamnya (内消費税).
+              </p>
               <label className="admin-field">
-                <span>Persentase Tax (0–100)</span>
+                <span>Pajak konsumsi standar (%) — makan di tempat</span>
                 <input type="number" min="0" max="100" inputMode="numeric" value={settingsForm.taxPercentText} onChange={(e) => setSettingsForm({ ...settingsForm, taxPercentText: e.target.value })} />
               </label>
               <label className="admin-field">
-                <span>Label Tax</span>
-                <input type="text" value={settingsForm.tax_label} onChange={(e) => setSettingsForm({ ...settingsForm, tax_label: e.target.value })} />
+                <span>Pajak konsumsi ringan ※ (%) — 軽減税率, bawa pulang/bahan makanan</span>
+                <input type="number" min="0" max="100" inputMode="numeric" value={settingsForm.taxReducedPercentText} onChange={(e) => setSettingsForm({ ...settingsForm, taxReducedPercentText: e.target.value })} />
               </label>
+              <p className="admin-muted admin-small">Tarif tiap menu dan produk toko dipilih di form masing-masing. Item tarif ringan ditandai ※ di struk.</p>
               <label className="admin-field">
                 <span>Nomor telepon restoran (di struk)</span>
                 <input type="tel" value={settingsForm.restaurant_phone} onChange={(e) => setSettingsForm({ ...settingsForm, restaurant_phone: e.target.value })} placeholder="Contoh: 090-0000-0000" />
@@ -1939,6 +1960,12 @@ export default function AdminPage() {
               <label className="admin-field"><span>Harga (yen)</span>
                 <input type="number" min="0" inputMode="numeric" value={shopForm.price} onChange={(e) => setShopForm({ ...shopForm, price: e.target.value })} required />
               </label>
+              <label className="admin-field"><span>Tarif pajak konsumsi</span>
+                <select value={shopForm.tax_rate_type || 'reduced'} onChange={(e) => setShopForm({ ...shopForm, tax_rate_type: e.target.value })}>
+                  <option value="reduced">Ringan ※ {settings?.tax_percent_reduced ?? 8}% (軽減税率)</option>
+                  <option value="standard">Standar {settings?.tax_percent_standard ?? settings?.tax_percent ?? 10}%</option>
+                </select>
+              </label>
               <label className="admin-field"><span>Stok (-1 tidak dilacak)</span>
                 <input type="number" min="-1" inputMode="numeric" value={shopForm.stock} onChange={(e) => setShopForm({ ...shopForm, stock: e.target.value })} />
               </label>
@@ -1954,7 +1981,7 @@ export default function AdminPage() {
                 {shopBusy ? 'Menyimpan…' : shopForm.id ? 'Simpan Perubahan Produk' : 'Tambah Produk Toko'}
               </button>
               {shopForm.id && (
-                <button type="button" onClick={() => { setShopForm({ id: null, category_id: shopForm.category_id, name: '', price: '', stock: '-1', image_url: '', is_active: true }); setShopPhotoKey((k) => k + 1) }}>
+                <button type="button" onClick={() => { setShopForm({ id: null, category_id: shopForm.category_id, name: '', price: '', stock: '-1', image_url: '', is_active: true, tax_rate_type: 'reduced' }); setShopPhotoKey((k) => k + 1) }}>
                   Batal ubah
                 </button>
               )}
@@ -1997,7 +2024,7 @@ export default function AdminPage() {
                     <p className="admin-muted admin-small">{p.category} · Stok {p.stock === -1 ? 'tidak dilacak' : p.stock} · {p.is_active ? 'Aktif' : 'Nonaktif'}</p>
                   </div>
                   <div className="admin-row-actions">
-                    <button type="button" onClick={() => { setShopForm({ id: p.id, category_id: String(p.category_id), name: p.name, price: String(p.price), stock: String(p.stock), image_url: p.image_url || '', is_active: p.is_active }); scrollToForm(shopFormRef) }}>Ubah</button>
+                    <button type="button" onClick={() => { setShopForm({ id: p.id, category_id: String(p.category_id), name: p.name, price: String(p.price), stock: String(p.stock), image_url: p.image_url || '', is_active: p.is_active, tax_rate_type: p.tax_rate_type || 'reduced' }); scrollToForm(shopFormRef) }}>Ubah</button>
                     <button type="button" className="admin-button--danger" onClick={() => setConfirmDialog({
                       title: 'Hapus produk toko?',
                       message: `Produk "${p.name}" dihapus. Kalau sudah pernah terjual, produk hanya dinonaktifkan supaya history tetap utuh.`,
@@ -2109,7 +2136,7 @@ export default function AdminPage() {
                         {row.bill_code} · {row.source === 'toko' ? 'Toko' : row.source === 'tabehodai' ? 'Tabehodai' : `Meja ${row.table_number}`} · {formatYen(row.total)}
                       </strong>
                       <p className="admin-muted admin-small">
-                        Waktu bayar: {new Date(row.created_at).toLocaleString('id-ID')} · Kasir: {row.cashier || '-'} · Dibayar {formatYen(row.amount_paid)}, kembalian {formatYen(row.change_amount)} · Tax {row.tax_percent}%{row.tax_note ? ` · ${row.tax_note}` : ''}
+                        Waktu bayar: {new Date(row.created_at).toLocaleString('id-ID')} · Kasir: {row.cashier || '-'} · Dibayar {formatYen(row.amount_paid)}, kembalian {formatYen(row.change_amount)} · Pajak konsumsi {row.tax_percent}%{row.tax_note ? ` · ${row.tax_note}` : ''}
                       </p>
                       <button type="button" onClick={async () => {
                         if (historyOpen[row.payment_id]) { setHistoryOpen((prev) => ({ ...prev, [row.payment_id]: null })); return }

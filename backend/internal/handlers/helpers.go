@@ -130,15 +130,92 @@ func currentUser(r *http.Request) AuthUser {
 
 // --- Helper data umum ---
 
-// taxSettings membaca pengaturan Tax saat ini dari tabel settings.
-func (s *Server) taxSettings() (enabled bool, percent int, label string) {
-	enabled = db.GetSetting(s.DB, "tax_enabled", "1") == "1"
-	percent, _ = strconv.Atoi(db.GetSetting(s.DB, "tax_percent", "10"))
-	label = db.GetSetting(s.DB, "tax_label", "Tax")
-	if label == "" {
-		label = "Tax"
+// taxConfig: pengaturan pajak konsumsi dua tarif dari Admin.
+// Percent = tarif standar (kunci lama tax_percent, default 10),
+// ReducedPercent = tarif ringan 軽減税率 (default 8).
+type taxConfig struct {
+	Enabled        bool
+	Percent        int
+	ReducedPercent int
+	Excluded       bool // true harga belum termasuk pajak
+	Label          string
+}
+
+func (s *Server) taxConfig() taxConfig {
+	percent, _ := strconv.Atoi(db.GetSetting(s.DB, "tax_percent", "10"))
+	reduced, err := strconv.Atoi(db.GetSetting(s.DB, "tax_percent_reduced", "8"))
+	if err != nil {
+		reduced = 8
 	}
+	return taxConfig{
+		Enabled:        db.GetSetting(s.DB, "tax_enabled", "1") == "1",
+		Percent:        percent,
+		ReducedPercent: reduced,
+		Excluded:       db.GetSetting(s.DB, "tax_excluded", "1") == "1",
+		Label:          "Pajak konsumsi",
+	}
+}
+
+// percentFor: persen satu jenis tarif menurut pengaturan saat ini.
+func (c taxConfig) percentFor(rateType string) int {
+	if rateType == "reduced" {
+		return c.ReducedPercent
+	}
+	return c.Percent
+}
+
+// taxSettings: kompatibilitas pemanggil lama (tarif standar).
+func (s *Server) taxSettings() (enabled bool, percent int, label string) {
+	c := s.taxConfig()
+	return c.Enabled, c.Percent, c.Label
+}
+
+func (s *Server) taxExcluded() bool { return s.taxConfig().Excluded }
+
+// calcTaxGroupsFor menghitung rincian per tarif dari daftar
+// (rate_type, subtotal); persen diambil dari pengaturan saat ini.
+func (s *Server) calcTaxGroupsFor(parts []db.TaxGroup) (groups []db.TaxGroup, taxAmount, total int, cfg taxConfig) {
+	cfg = s.taxConfig()
+	for i := range parts {
+		parts[i].Percent = cfg.percentFor(parts[i].RateType)
+	}
+	groups, taxAmount, total = db.CalcTaxGroups(parts, cfg.Enabled, cfg.Excluded)
 	return
+}
+
+// calcTaxFor: satu subtotal tarif standar (pemanggil lama).
+func (s *Server) calcTaxFor(subtotal int) (taxAmount, total, percent int, enabled, included bool, label string) {
+	cfg := s.taxConfig()
+	taxAmount, total = db.CalcTaxTotal(subtotal, cfg.Percent, cfg.Enabled, cfg.Excluded)
+	return taxAmount, total, cfg.Percent, cfg.Enabled, !cfg.Excluded, cfg.Label
+}
+
+// breakdownJSON / parseBreakdown: rincian per tarif tersimpan.
+func breakdownJSON(groups []db.TaxGroup) string {
+	if groups == nil {
+		groups = []db.TaxGroup{}
+	}
+	b, _ := json.Marshal(groups)
+	return string(b)
+}
+
+func parseBreakdown(raw string) []db.TaxGroup {
+	var groups []db.TaxGroup
+	if err := json.Unmarshal([]byte(raw), &groups); err != nil || groups == nil {
+		return []db.TaxGroup{}
+	}
+	return groups
+}
+
+// validTaxRateType menormalkan pilihan tarif item.
+func validTaxRateType(v string, def string) (string, bool) {
+	if v == "" {
+		return def, true
+	}
+	if v == "standard" || v == "reduced" {
+		return v, true
+	}
+	return def, false
 }
 
 // routingMode membaca mode kirim pesanan: dapur | kasir | keduanya.

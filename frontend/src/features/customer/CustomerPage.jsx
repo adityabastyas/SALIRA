@@ -570,7 +570,7 @@ export default function CustomerPage() {
             Subtotal <strong>{formatYen(cartSubtotal)}</strong>
           </p>
           <p className="muted small">
-            Tax dihitung saat checkout sesuai pengaturan, dan total pastinya
+            Pajak konsumsi dihitung saat checkout sesuai pengaturan, dan total pastinya
             tampil di tagihan setelah pesanan terkirim. Harga dihitung ulang
             server saat checkout.
           </p>
@@ -665,8 +665,8 @@ export default function CustomerPage() {
                   <span className="muted small">
                     Subtotal {formatYen(order.subtotal)}
                     {order.tax_enabled
-                      ? ` · Tax ${order.tax_percent}% ${formatYen(order.tax_amount)}`
-                      : ' · Tax tidak aktif'}
+                      ? ` · Pajak konsumsi ${(order.tax_breakdown || []).length > 1 ? (order.tax_breakdown.map((g) => `${g.percent}% ${formatYen(g.tax_amount)}`).join(' + ')) : `${order.tax_percent}% ${formatYen(order.tax_amount)}`}${order.tax_included ? ' (sudah termasuk di harga)' : ''}`
+                      : ' · Pajak konsumsi tidak aktif'}
                     {' · '}
                     {routingLabel(order.routing_mode)}
                   </span>
@@ -674,7 +674,7 @@ export default function CustomerPage() {
                 <ul className="bill-items">
                   {order.items.map((item) => (
                     <li key={item.id}>
-                      {item.name} × {item.qty} — {formatYen(item.subtotal)}
+                      {item.name}{item.tax_rate_type === 'reduced' ? ' ※' : ''} × {item.qty} — {formatYen(item.subtotal)}
                       {item.note ? ` (catatan: ${item.note})` : ''}
                     </li>
                   ))}
@@ -686,7 +686,7 @@ export default function CustomerPage() {
             Total yang belum dibayar <strong>{formatYen(billTotals.total)}</strong>
           </p>
           <p className="muted small">
-            Subtotal {formatYen(billTotals.subtotal)} · Tax {formatYen(billTotals.tax)}.
+            Subtotal {formatYen(billTotals.subtotal)} · Pajak konsumsi {formatYen(billTotals.tax)}.
             Meja ini bisa pesan lagi berkali-kali; pembayaran melunasi semua
             pesanan di meja ini sekaligus di kasir.
           </p>

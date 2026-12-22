@@ -51,6 +51,7 @@ type MenuItem struct {
 	ImageURL    string    `json:"image_url"`
 	Stock       int       `json:"stock"` // -1 = tidak dilacak
 	IsActive    bool      `json:"is_active"`
+	TaxRateType string    `json:"tax_rate_type"` // standard | reduced
 	Variants    []Variant `json:"variants"`
 }
 
@@ -386,7 +387,7 @@ func (s *Server) ListCategories(w http.ResponseWriter, r *http.Request) {
 // ?all=1 menampilkan juga menu nonaktif (untuk admin).
 func (s *Server) ListMenu(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	query := `SELECT m.id, m.category_id, c.name, m.name, m.description, m.price, m.image_url, m.stock, m.is_active
+	query := `SELECT m.id, m.category_id, c.name, m.name, m.description, m.price, m.image_url, m.stock, m.is_active, m.tax_rate_type
 		FROM menu_items m JOIN categories c ON c.id = m.category_id WHERE 1=1`
 	args := []any{}
 	if q.Get("category_id") != "" {
@@ -416,7 +417,7 @@ func (s *Server) ListMenu(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var it MenuItem
 		var active int
-		if err := rows.Scan(&it.ID, &it.CategoryID, &it.Category, &it.Name, &it.Description, &it.Price, &it.ImageURL, &it.Stock, &active); err != nil {
+		if err := rows.Scan(&it.ID, &it.CategoryID, &it.Category, &it.Name, &it.Description, &it.Price, &it.ImageURL, &it.Stock, &active, &it.TaxRateType); err != nil {
 			writeError(w, http.StatusInternalServerError, "gagal membaca menu")
 			rows.Close()
 			return
@@ -475,6 +476,7 @@ type menuInput struct {
 	ImageURL    string `json:"image_url"`
 	Stock       *int   `json:"stock"`
 	IsActive    *bool  `json:"is_active"`
+	TaxRateType string `json:"tax_rate_type"`
 	Variants    []struct {
 		Name    string `json:"name"`
 		Options []struct {
@@ -499,10 +501,15 @@ func (s *Server) CreateMenu(w http.ResponseWriter, r *http.Request) {
 	if body.Stock != nil {
 		stock = *body.Stock
 	}
+	rateType, ok := validTaxRateType(body.TaxRateType, "standard")
+	if !ok {
+		writeError(w, http.StatusBadRequest, "tarif pajak harus standard atau reduced")
+		return
+	}
 	res, err := s.DB.Exec(
-		`INSERT INTO menu_items(category_id, name, description, price, image_url, stock, is_active, created_at)
-		 VALUES(?, ?, ?, ?, ?, ?, 1, ?)`,
-		body.CategoryID, body.Name, body.Description, body.Price, body.ImageURL, stock, nowStr())
+		`INSERT INTO menu_items(category_id, name, description, price, image_url, stock, is_active, tax_rate_type, created_at)
+		 VALUES(?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+		body.CategoryID, body.Name, body.Description, body.Price, body.ImageURL, stock, rateType, nowStr())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "gagal menambah menu")
 		return
@@ -528,6 +535,7 @@ func (s *Server) UpdateMenu(w http.ResponseWriter, r *http.Request) {
 		ImageURL    *string `json:"image_url"`
 		Stock       *int    `json:"stock"`
 		IsActive    *bool   `json:"is_active"`
+		TaxRateType *string `json:"tax_rate_type"`
 		Variants    *[]struct {
 			Name    string `json:"name"`
 			Options []struct {
@@ -571,6 +579,14 @@ func (s *Server) UpdateMenu(w http.ResponseWriter, r *http.Request) {
 			active = 1
 		}
 		_, _ = s.DB.Exec("UPDATE menu_items SET is_active = ? WHERE id = ?", active, id)
+	}
+	if body.TaxRateType != nil {
+		rateType, ok := validTaxRateType(*body.TaxRateType, "standard")
+		if !ok {
+			writeError(w, http.StatusBadRequest, "tarif pajak harus standard atau reduced")
+			return
+		}
+		_, _ = s.DB.Exec("UPDATE menu_items SET tax_rate_type = ? WHERE id = ?", rateType, id)
 	}
 	if body.Variants != nil {
 		// Ubah ke bentuk menuInput agar bisa dipakai ulang.
@@ -657,7 +673,9 @@ func (s *Server) replaceVariants(menuID int64, variants any) {
 
 // POST /api/categories — admin saja. Tambah kategori menu.
 func (s *Server) CreateCategory(w http.ResponseWriter, r *http.Request) {
-	var body struct{ Name string `json:"name"` }
+	var body struct {
+		Name string `json:"name"`
+	}
 	if err := decodeJSON(r, &body); err != nil || body.Name == "" {
 		writeError(w, http.StatusBadRequest, "nama kategori wajib diisi")
 		return
@@ -698,16 +716,23 @@ func (s *Server) ListAdminTables(w http.ResponseWriter, r *http.Request) {
 		EXISTS(SELECT 1 FROM orders WHERE table_id = tables.id),
 		EXISTS(SELECT 1 FROM orders WHERE table_id = tables.id AND status IN ('baru','dimasak','siap'))
 		FROM tables ORDER BY number`)
-	if err != nil { writeError(w, http.StatusInternalServerError, "gagal membaca meja"); return }
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "gagal membaca meja")
+		return
+	}
 	defer rows.Close()
 	tables := []Table{}
 	for rows.Next() {
-		var t Table; var active, finished, hasOrders, hasUnpaid int
+		var t Table
+		var active, finished, hasOrders, hasUnpaid int
 		if err := rows.Scan(&t.ID, &t.Number, &t.Name, &t.Status, &active, &finished, &hasOrders, &hasUnpaid); err != nil {
-			writeError(w, http.StatusInternalServerError, "gagal membaca meja"); return
+			writeError(w, http.StatusInternalServerError, "gagal membaca meja")
+			return
 		}
-		t.IsActive = active == 1; t.Finished = finished == 1
-		t.HasOrders = hasOrders == 1; t.HasUnpaid = hasUnpaid == 1
+		t.IsActive = active == 1
+		t.Finished = finished == 1
+		t.HasOrders = hasOrders == 1
+		t.HasUnpaid = hasUnpaid == 1
 		t.QRCode = s.customerURL(t.Number)
 		tables = append(tables, t)
 	}

@@ -62,15 +62,33 @@ function variantText(item) {
   return variants.join(', ')
 }
 
-function itemsRows(items) {
+function itemsRows(items, markReduced = true) {
   return (items || [])
     .map((item) => {
       const variants = variantText(item)
       const note = item.note ? ` <span class="note">(catatan: ${escapeHtml(item.note)})</span>` : ''
       const unit = item.price_snapshot ?? item.price ?? (item.qty ? Math.round(item.subtotal / item.qty) : item.subtotal)
-      return `<tr><td>${escapeHtml(item.name)}${variants ? ` <span class="note">(${escapeHtml(variants)})</span>` : ''}${note}<br>&nbsp;&nbsp;${item.qty} x ${formatYen(unit)}</td><td class="r">${formatYen(item.subtotal)}</td></tr>`
+      return `<tr><td>${escapeHtml(item.name)}${markReduced && item.tax_rate_type === 'reduced' ? ' ※' : ''}${variants ? ` <span class="note">(${escapeHtml(variants)})</span>` : ''}${note}<br>&nbsp;&nbsp;${item.qty} x ${formatYen(unit)}</td><td class="r">${formatYen(item.subtotal)}</td></tr>`
     })
     .join('')
+}
+
+// Rincian pajak per tarif untuk struk browser. breakdown dari
+// transaksi tersimpan; struk lama tanpa rincian memakai satu tarif.
+function taxBreakdownOf(bill, payment) {
+  const groups = payment?.tax_breakdown || bill?.tax_breakdown
+  if (Array.isArray(groups) && groups.length > 0) return groups
+  if (!bill?.tax_enabled) return []
+  return [{ rate_type: 'standard', percent: bill.tax_percent || 0, subtotal: bill.subtotal || 0, tax_amount: payment?.tax_amount ?? bill.tax_amount ?? 0 }]
+}
+function taxLinesHtml(bill, payment, taxIncluded) {
+  const groups = taxBreakdownOf(bill, payment)
+  if (groups.length === 0) return ''
+  const lines = groups.map((g) => taxIncluded
+    ? `<p>(${g.percent}%対象 ${formatYen(g.subtotal)} 内消費税${g.percent}% ${formatYen(g.tax_amount)})</p>`
+    : `<p>${g.percent}%対象 ${formatYen(g.subtotal)} 消費税${g.percent}%: ${formatYen(g.tax_amount)}</p>`)
+  if (groups.some((g) => g.rate_type === 'reduced')) lines.push('<p>※は軽減税率対象</p>')
+  return lines.join('')
 }
 
 export function receiptContact() {
@@ -157,8 +175,8 @@ function printKitchenTicketViaBrowser(order) {
     <h1>Salira — DAPUR</h1>
     <p class="center"><strong>Meja ${order.table_number}</strong> · ${escapeHtml(order.bill_code)}</p>
     <hr>
-    <table>${itemsRows(order.items)}</table>
-    <p class="total">Total / 合計: ${formatYen(order.total)}</p>
+    <table>${itemsRows(order.items, false)}</table>
+    <p class="total">合計: ${formatYen(order.total)}</p>
     ${order.note ? `<p>Catatan pesanan: ${escapeHtml(order.note)}</p>` : ''}
     <div class="barcode">${barcodeSvg(order.bill_code)}</div>
     <p class="barcode-code">${escapeHtml(order.bill_code)}</p>
@@ -170,25 +188,30 @@ function printKitchenTicketViaBrowser(order) {
 export function printReceiptViaBrowser(bill, payment, paymentTimeLabel) {
   const paid = payment.amount_paid ?? payment.amountPaid ?? 0
   const change = payment.change ?? 0
+  const taxIncluded = Boolean(payment.tax_included ?? bill.tax_included)
+  const taxAmount = payment.tax_amount ?? bill.tax_amount
+  const taxLine = bill.tax_enabled ? taxLinesHtml(bill, payment, taxIncluded) : '' 
   const body = `
-    <h1>Salira</h1>
-    <p class="center">インドネシア料理 サリラ</p>
+    <h1>Cafe SALIRA</h1>
+    <p class="center">Indonesia Restaurant &amp; Halal Food</p>
+    <p class="center">インドネシア料理・ハラルフード</p>
     ${receiptContact().address ? `<p class="center">${escapeHtml(receiptContact().address)}</p>` : ''}
     ${receiptContact().phone ? `<p class="center">TEL ${escapeHtml(receiptContact().phone)}</p>` : ''}
-    <h2>Struk Pembayaran / 領収書</h2>
-    <p class="center"><strong>Meja ${bill.table_number}</strong> · ${escapeHtml(bill.bill_code)}</p>
+    <p class="center">登録番号 T3011101073617</p>
+    <p class="center">${bill.table_number > 0 ? `<strong>${bill.table_number}番テーブル</strong> ` : ''}${escapeHtml(bill.bill_code)}</p>
     <hr>
     <table>${itemsRows((bill.orders || []).flatMap((o) => o.items || []))}</table>
-    <p>Subtotal / 小計: ${formatYen(bill.subtotal)}</p>
-    <p>${escapeHtml(bill.tax_label || 'Tax')}${bill.tax_enabled ? ` (${bill.tax_percent}%)` : ' (tidak aktif)'}: ${formatYen(payment.tax_amount ?? bill.tax_amount)}</p>
-    <p class="total">Total / 合計: ${formatYen(payment.total ?? bill.total)}</p>
-    <p>Dibayar (tunai) / お預かり: ${formatYen(paid)}</p>
-    <p>Kembalian / お釣り: ${formatYen(change)}</p>
+    <p>小計: ${formatYen(bill.subtotal)}</p>
+    ${taxIncluded ? '' : taxLine}
+    <p class="total">合計: ${formatYen(payment.total ?? bill.total)}</p>
+    ${taxIncluded ? taxLine : ''}
+    <p>お預り: ${formatYen(paid)}</p>
+    <p>お釣り: ${formatYen(change)}</p>
     <div class="barcode">${barcodeSvg(bill.bill_code)}</div>
     <p class="barcode-code">${escapeHtml(bill.bill_code)}</p>
-    <p class="center note">Waktu bayar: ${escapeHtml(paymentTimeLabel || printTimeLabel())}</p>
-    <p class="center note">Waktu cetak: ${printTimeLabel()}</p>
-    <p class="center"><strong>Terima kasih sudah makan di Salira</strong><br><strong>ご来店ありがとうございました</strong><br>またのご来店をお待ちしております</p>`
+    <p class="center note">会計日時: ${escapeHtml(paymentTimeLabel || printTimeLabel())}</p>
+    <p class="center note">印刷日時: ${printTimeLabel()}</p>
+    <p class="center"><strong>ご来店ありがとうございました</strong><br>またのご来店をお待ちしております</p>`
   return enqueuePrint(documentHtml(`Struk ${bill.bill_code}`, body))
 }
 
@@ -227,6 +250,8 @@ function bridgeItems(rawItems) {
     subtotal: Number(item.subtotal || 0),
     formatted_subtotal: formatYen(item.subtotal || 0),
     formatted_unit: formatYen(item.price_snapshot ?? item.price ?? (item.qty ? Math.round((item.subtotal || 0) / item.qty) : item.subtotal || 0)),
+    tax_rate_type: item.tax_rate_type || 'standard',
+    tax_percent: Number(item.tax_percent || 0),
   }))
 }
 
@@ -300,10 +325,16 @@ function bridgeReceiptPayload(bill, payment, paymentTimeLabel, opts) {
     bill_code: String(bill.bill_code),
     items: bridgeItems((bill.orders || []).flatMap((o) => o.items || [])),
     subtotal,
-    tax_label: String(bill.tax_label || 'Tax'),
+    tax_label: 'Pajak konsumsi',
     tax_percent: Number(payment.tax_percent ?? bill.tax_percent ?? 0),
     tax_enabled: Boolean(payment.tax_enabled ?? bill.tax_enabled ?? false),
+    tax_included: Boolean(payment.tax_included ?? bill.tax_included ?? false),
     tax_amount: taxAmount,
+    tax_breakdown: taxBreakdownOf(bill, payment).map((g) => ({
+      rate_type: g.rate_type || 'standard', percent: Number(g.percent || 0),
+      subtotal: Number(g.subtotal || 0), tax_amount: Number(g.tax_amount || 0),
+      formatted_subtotal: formatYen(g.subtotal || 0), formatted_tax_amount: formatYen(g.tax_amount || 0),
+    })),
     total,
     amount_paid: paid,
     change,
@@ -395,10 +426,12 @@ export function printShopReceipt(sale, paymentTimeLabel, opts = {}) {
     table_number: 0,
     bill_code: sale.code,
     subtotal: sale.subtotal,
-    tax_label: sale.tax_label || 'Tax',
+    tax_label: 'Pajak konsumsi',
     tax_percent: sale.tax_percent,
     tax_enabled: sale.tax_enabled,
+    tax_included: Boolean(sale.tax_included),
     tax_amount: sale.tax_amount,
+    tax_breakdown: sale.tax_breakdown || [],
     total: sale.total,
     orders: [{ items: sale.items || [] }],
   }
@@ -406,35 +439,41 @@ export function printShopReceipt(sale, paymentTimeLabel, opts = {}) {
     payment_id: `toko-${sale.id}`,
     total: sale.total,
     tax_amount: sale.tax_amount,
+    tax_breakdown: sale.tax_breakdown || [],
     amount_paid: sale.amount_paid,
     change: sale.change,
   }
   return printReceipt(bill, payment, paymentTimeLabel, opts)
 }
 
-// Struk tabehodai: tanpa meja, tanpa Tax, jam mulai dan jam selesai
+// Struk tabehodai: tanpa meja, tabehodai tanpa pajak, jam mulai dan jam selesai
 // 90 menit kemudian tertulis besar di item struk.
 export function printTabehodaiReceipt(sale, paymentTimeLabel, opts = {}) {
   const fmt = (iso) => new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
   const bill = {
     table_number: 0,
     bill_code: sale.code,
-    subtotal: sale.total - (sale.tax_amount || 0),
-    tax_label: 'Tax',
-    tax_percent: 0,
-    tax_enabled: (sale.tax_amount || 0) > 0,
+    subtotal: sale.subtotal ?? (sale.total - (sale.tax_included ? 0 : (sale.tax_amount || 0))),
+    tax_label: 'Pajak konsumsi',
+    tax_percent: sale.tax_percent || 0,
+    tax_enabled: sale.tax_enabled ?? ((sale.tax_amount || 0) > 0),
+    tax_included: Boolean(sale.tax_included),
     tax_amount: sale.tax_amount || 0,
+    tax_breakdown: sale.tax_breakdown || [],
     total: sale.total,
     note: `MULAI ${fmt(sale.started_at)}|SELESAI ${fmt(sale.ends_at)}`,
     orders: [{ items: [
-      { name: `TABEHODAI 90 MENIT @ ${formatYen(sale.price_per_person)}/orang`, qty: sale.people, price_snapshot: sale.price_per_person, subtotal: sale.people * sale.price_per_person, note: '' },
-      ...(sale.items || []).map((it) => ({ name: it.name, qty: it.qty, price_snapshot: it.price, subtotal: it.subtotal, note: '' })),
+      { name: `TABEHODAI 90 MENIT @ ${formatYen(sale.price_per_person)}/orang`, qty: sale.people, price_snapshot: sale.price_per_person, subtotal: sale.people * sale.price_per_person, note: '', tax_rate_type: 'standard' },
+      ...(sale.items || []).map((it) => ({ name: it.name, qty: it.qty, price_snapshot: it.price, subtotal: it.subtotal, note: '', tax_rate_type: it.tax_rate_type || 'reduced', tax_percent: it.tax_percent || 0 })),
     ] }],
   }
   const payment = {
     payment_id: `tabehodai-${sale.id}`,
     total: sale.total,
-    tax_amount: 0,
+    tax_amount: sale.tax_amount || 0,
+    tax_breakdown: sale.tax_breakdown || [],
+    tax_percent: sale.tax_percent || 0,
+    tax_included: Boolean(sale.tax_included),
     amount_paid: sale.amount_paid,
     change: sale.change,
   }

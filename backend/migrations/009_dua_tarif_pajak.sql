@@ -1,0 +1,12 @@
+-- Migrasi 009: dua tarif pajak konsumsi (standar 10% makan di tempat,
+-- ringan 8% 軽減税率 bawa pulang/bahan makanan). Kolom ditambah lewat
+-- EnsureTaxRateColumns (ALTER hanya kalau belum ada) supaya database
+-- live lama aman; file ini dokumentasi skemanya.
+-- menu_items.tax_rate_type        TEXT DEFAULT 'standard'
+-- shop_products.tax_rate_type     TEXT DEFAULT 'reduced'
+-- order_items/shop_sale_items/tabehodai_items:
+--   tax_rate_type + tax_percent_snapshot (snapshot saat transaksi)
+-- orders/payments/shop_sales/tabehodai_sales:
+--   tax_breakdown_json + tax_included (rincian per tarif tersimpan)
+-- tabehodai_sales: subtotal, extras_subtotal, tax_amount,
+--   tax_percent, tax_enabled

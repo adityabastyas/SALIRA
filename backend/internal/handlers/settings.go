@@ -36,13 +36,18 @@ type PrinterSettings struct {
 
 // GET /api/settings — staf. Mengembalikan mode + Tax + printer saat ini.
 func (s *Server) GetSettings(w http.ResponseWriter, r *http.Request) {
-	enabled, percent, label := s.taxSettings()
+	cfg := s.taxConfig()
+	enabled, percent, label := cfg.Enabled, cfg.Percent, cfg.Label
 	printer := s.printerSettings()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"routing_mode":               s.routingMode(),
 		"tax_enabled":                enabled,
 		"tax_percent":                percent,
+		"tax_percent_standard":       cfg.Percent,
+		"tax_percent_reduced":        cfg.ReducedPercent,
 		"tax_label":                  label,
+		"tax_excluded":               s.taxExcluded(),
+		"tax_included":               !s.taxExcluded(),
 		"printer_enabled":            printer.PrinterEnabled,
 		"printer_mode":               printer.PrinterMode,
 		"cashier_printer_enabled":    printer.CashierPrinterEnabled,
@@ -58,7 +63,7 @@ func (s *Server) GetSettings(w http.ResponseWriter, r *http.Request) {
 		"maintenance_mode":           db.GetSetting(s.DB, "maintenance_mode", "0") == "1",
 		"tabehodai_price":            tabehodaiPriceSetting(s),
 		"restaurant_phone":           db.GetSetting(s.DB, "restaurant_phone", "080-2210-4889"),
-		"restaurant_address":         db.GetSetting(s.DB, "restaurant_address", "4235-5 Daimachi, Moka, Tochigi 321-4306"),
+		"restaurant_address":         db.GetSetting(s.DB, "restaurant_address", "〒321-4306 栃木県真岡市台町4235-5"),
 	})
 }
 
@@ -204,13 +209,16 @@ func (s *Server) UpdatePrinterSettings(w http.ResponseWriter, r *http.Request) {
 
 // PUT /api/settings — admin. Hanya field yang dikirim yang diubah.
 // routing_mode: dapur | kasir | keduanya
-// tax_percent: 0-100, tax_enabled: true/false, tax_label: misal "Tax"
+// tax_percent/tax_percent_standard + tax_percent_reduced: 0-100
 func (s *Server) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		RoutingMode *string `json:"routing_mode"`
-		TaxEnabled  *bool   `json:"tax_enabled"`
-		TaxPercent  *int    `json:"tax_percent"`
-		TaxLabel    *string `json:"tax_label"`
+		RoutingMode       *string `json:"routing_mode"`
+		TaxEnabled        *bool   `json:"tax_enabled"`
+		TaxPercent        *int    `json:"tax_percent"`
+		TaxPercentStd     *int    `json:"tax_percent_standard"`
+		TaxPercentReduced *int    `json:"tax_percent_reduced"`
+		TaxLabel          *string `json:"tax_label"`
+		TaxExcluded       *bool   `json:"tax_excluded"`
 		RestaurantPhone   *string `json:"restaurant_phone"`
 		RestaurantAddress *string `json:"restaurant_address"`
 	}
@@ -240,10 +248,30 @@ func (s *Server) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.TaxPercent != nil {
 		if *body.TaxPercent < 0 || *body.TaxPercent > 100 {
-			writeError(w, http.StatusBadRequest, "tax_percent harus 0-100")
+			writeError(w, http.StatusBadRequest, "pajak konsumsi standar harus 0-100")
 			return
 		}
 		if err := db.SetSetting(s.DB, "tax_percent", strconv.Itoa(*body.TaxPercent)); err != nil {
+			writeError(w, http.StatusInternalServerError, "gagal menyimpan pengaturan")
+			return
+		}
+	}
+	if body.TaxPercentStd != nil {
+		if *body.TaxPercentStd < 0 || *body.TaxPercentStd > 100 {
+			writeError(w, http.StatusBadRequest, "pajak konsumsi standar harus 0-100")
+			return
+		}
+		if err := db.SetSetting(s.DB, "tax_percent", strconv.Itoa(*body.TaxPercentStd)); err != nil {
+			writeError(w, http.StatusInternalServerError, "gagal menyimpan pengaturan")
+			return
+		}
+	}
+	if body.TaxPercentReduced != nil {
+		if *body.TaxPercentReduced < 0 || *body.TaxPercentReduced > 100 {
+			writeError(w, http.StatusBadRequest, "pajak konsumsi ringan harus 0-100")
+			return
+		}
+		if err := db.SetSetting(s.DB, "tax_percent_reduced", strconv.Itoa(*body.TaxPercentReduced)); err != nil {
 			writeError(w, http.StatusInternalServerError, "gagal menyimpan pengaturan")
 			return
 		}
@@ -254,6 +282,16 @@ func (s *Server) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := db.SetSetting(s.DB, "tax_label", *body.TaxLabel); err != nil {
+			writeError(w, http.StatusInternalServerError, "gagal menyimpan pengaturan")
+			return
+		}
+	}
+	if body.TaxExcluded != nil {
+		v := "0"
+		if *body.TaxExcluded {
+			v = "1"
+		}
+		if err := db.SetSetting(s.DB, "tax_excluded", v); err != nil {
 			writeError(w, http.StatusInternalServerError, "gagal menyimpan pengaturan")
 			return
 		}

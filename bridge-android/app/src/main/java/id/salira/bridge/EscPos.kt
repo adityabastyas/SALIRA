@@ -76,7 +76,15 @@ object EscPos {
         val out = ByteArrayOutputStream()
         fun raw(vararg bytes: Int) { for (b in bytes) out.write(b) }
         fun bytes(data: ByteArray) { out.write(data) }
-        fun text(line: String) { out.write(encode(line)); out.write('\n'.code) }
+        fun text(line: String) {
+            // Tanda ※ (tarif ringan) dicetak mode kanji Shift_JIS.
+            val parts = line.split("\u203B")
+            parts.forEachIndexed { i, part ->
+                if (i > 0) { raw(0x1C, 0x26); out.write("\u203B".toByteArray(Charset.forName("Shift_JIS"))); raw(0x1C, 0x2E) }
+                out.write(encode(part))
+            }
+            out.write('\n'.code)
+        }
         fun jp(line: String) {
             // FS & : mode kanji Jepang, teks Shift_JIS. FS . : keluar.
             raw(0x1C, 0x26)
@@ -85,6 +93,19 @@ object EscPos {
             out.write('\n'.code)
         }
         fun blank() { out.write('\n'.code) }
+        // Baris label Jepang + nominal rata kanan. Label dicetak
+        // mode kanji Shift_JIS, nominal ASCII. Lebar label dihitung:
+        // karakter Jepang = 2 kolom, ASCII = 1 kolom.
+        fun jpLeftRight(label: String, right: String) {
+            var labelWidth = 0
+            for (ch in label) labelWidth += if (ch.code > 0xFF) 2 else 1
+            val spaces = (COLS - labelWidth - right.length).coerceAtLeast(1)
+            raw(0x1C, 0x26)
+            out.write(label.toByteArray(Charset.forName("Shift_JIS")))
+            raw(0x1C, 0x2E)
+            out.write(encode(" ".repeat(spaces) + right))
+            out.write('\n'.code)
+        }
         fun align(n: Int) { raw(0x1B, 0x61, n) } // 0 kiri, 1 tengah, 2 kanan
         fun bold(on: Boolean) { raw(0x1B, 0x45, if (on) 1 else 0) }
         fun doubleSize(on: Boolean) { raw(0x1D, 0x21, if (on) 0x11 else 0x00) }
@@ -100,17 +121,27 @@ object EscPos {
         // Judul di tengah, huruf besar ganda.
         b.align(1)
         b.doubleSize(true); b.bold(true)
-        b.text("Salira")
+        b.text("Cafe SALIRA")
         b.doubleSize(false); b.bold(false)
         if (payload.kind == "ticket") {
             b.bold(true); b.text("DAPUR"); b.bold(false)
         } else {
-            b.text("Struk Pembayaran")
-            b.jp("インドネシア料理 サリラ")
-            if (payload.restaurantAddress.isNotBlank()) for (line in wrap(payload.restaurantAddress, COLS)) b.text(line)
+            // Nama sama seperti di Google Maps (Aditya, 2026-12-22).
+            b.text("Indonesia Restaurant & Halal Food")
+            b.jp("インドネシア料理・ハラルフード")
+            if (payload.restaurantAddress.isNotBlank()) for (line in wrap(payload.restaurantAddress, COLS)) {
+                // Alamat format Jepang (dari Admin Pengaturan) dicetak
+                // mode kanji; alamat ASCII biasa tetap jalur teks.
+                if (line.any { it.code > 0xFF }) b.jp(line) else b.text(line)
+            }
             if (payload.restaurantPhone.isNotBlank()) b.text("TEL " + payload.restaurantPhone)
+            // Nomor registrasi invoice pajak Jepang (keputusan
+            // Aditya 2026-12-22; nama perusahaan tidak dicetak).
+            b.jp("登録番号 T3011101073617")
         }
-        if (payload.tableNumber > 0) {
+        if (payload.tableNumber > 0 && payload.kind == "receipt") {
+            b.jp("${payload.tableNumber}番テーブル ${payload.billCode}")
+        } else if (payload.tableNumber > 0) {
             b.text("Meja ${payload.tableNumber} - ${payload.billCode}")
         } else {
             b.text(payload.billCode)
@@ -120,7 +151,7 @@ object EscPos {
         // Item: nama dibungkus, varian/catatan menjorok, jumlah rata kanan.
         b.align(0)
         for (item in payload.items) {
-            val head = item.name
+            val head = if (payload.kind == "receipt" && item.taxRateType == "reduced") item.name + " \u203B" else item.name
             for (line in wrap(head, COLS)) b.text(line)
             for (variant in item.variants) {
                 for (line in wrap(variant, COLS - 2)) b.text("  $line")
@@ -134,17 +165,32 @@ object EscPos {
         b.text("-".repeat(COLS))
 
         val fa = payload.formattedAmounts
-        b.text(leftRight("Subtotal", fa.subtotal))
         if (payload.kind == "receipt") {
-            val taxText = if (payload.taxEnabled) "${payload.taxLabel} (${payload.taxPercent}%)" else "${payload.taxLabel} (tidak aktif)"
-            b.text(leftRight(taxText, fa.taxAmount))
-        }
-        b.bold(true)
-        b.text(leftRight("Total", fa.total))
-        b.bold(false)
-        if (payload.kind == "receipt") {
-            b.text(leftRight("Dibayar (tunai)", fa.amountPaid))
-            b.text(leftRight("Kembalian", fa.change))
+            b.jpLeftRight("小計", fa.subtotal)
+            val groups = payload.taxBreakdown.ifEmpty {
+                if (payload.taxEnabled) listOf(TaxGroupLine("standard", payload.taxPercent, payload.subtotal, payload.taxAmount, fa.subtotal, fa.taxAmount)) else emptyList()
+            }
+            if (payload.taxEnabled && !payload.taxIncluded) {
+                for (g in groups) {
+                    b.jpLeftRight("${g.percent}%対象 ${g.formattedSubtotal} 消費税${g.percent}%", g.formattedTaxAmount)
+                }
+            }
+            b.bold(true)
+            b.jpLeftRight("合計", fa.total)
+            b.bold(false)
+            if (payload.taxEnabled && payload.taxIncluded) {
+                // Harga sudah termasuk pajak: pajak hanya rincian per tarif.
+                for (g in groups) {
+                    b.jpLeftRight("(${g.percent}%対象 ${g.formattedSubtotal} 内消費税${g.percent}%)", g.formattedTaxAmount)
+                }
+            }
+            if (groups.any { it.rateType == "reduced" }) {
+                b.jp("※は軽減税率対象")
+            }
+            b.jpLeftRight("お預り", fa.amountPaid)
+            b.jpLeftRight("お釣り", fa.change)
+        } else {
+            b.jpLeftRight("合計", fa.total)
         }
         if (payload.note.contains("|")) {
             // Baris besar (mis. jam mulai/selesai tabehodai): huruf
@@ -177,14 +223,13 @@ object EscPos {
         b.align(0)
 
         if (payload.paymentTimeLabel.isNotBlank()) {
-            b.align(1); b.text("Waktu bayar: ${payload.paymentTimeLabel}"); b.align(0)
+            b.align(1); b.jp("会計日時: ${payload.paymentTimeLabel}"); b.align(0)
         }
         if (payload.printedAtLabel.isNotBlank()) {
-            b.align(1); b.text("Dicetak: ${payload.printedAtLabel}"); b.align(0)
+            b.align(1); b.jp("印刷日時: ${payload.printedAtLabel}"); b.align(0)
         }
         if (payload.kind == "receipt") {
             b.align(1); b.bold(true)
-            b.text("Terima kasih sudah makan di Salira")
             b.jp("ご来店ありがとうございました")
             b.jp("またのご来店をお待ちしております")
             b.bold(false); b.align(0)

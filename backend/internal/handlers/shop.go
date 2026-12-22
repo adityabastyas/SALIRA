@@ -22,22 +22,25 @@ type ShopCategory struct {
 }
 
 type ShopProduct struct {
-	ID         int64  `json:"id"`
-	CategoryID int64  `json:"category_id"`
-	Category   string `json:"category"`
-	Name       string `json:"name"`
-	Price      int    `json:"price"`
-	ImageURL   string `json:"image_url"`
-	Stock      int    `json:"stock"`
-	IsActive   bool   `json:"is_active"`
+	ID          int64  `json:"id"`
+	CategoryID  int64  `json:"category_id"`
+	Category    string `json:"category"`
+	Name        string `json:"name"`
+	Price       int    `json:"price"`
+	ImageURL    string `json:"image_url"`
+	Stock       int    `json:"stock"`
+	IsActive    bool   `json:"is_active"`
+	TaxRateType string `json:"tax_rate_type"`
 }
 
 type ShopSaleItem struct {
-	ProductID int64  `json:"product_id"`
-	Name      string `json:"name"`
-	Price     int    `json:"price"`
-	Qty       int    `json:"qty"`
-	Subtotal  int    `json:"subtotal"`
+	ProductID   int64  `json:"product_id"`
+	Name        string `json:"name"`
+	Price       int    `json:"price"`
+	Qty         int    `json:"qty"`
+	Subtotal    int    `json:"subtotal"`
+	TaxRateType string `json:"tax_rate_type"`
+	TaxPercent  int    `json:"tax_percent"`
 }
 
 // GET /api/shop/categories — staf.
@@ -83,7 +86,7 @@ func (s *Server) CreateShopCategory(w http.ResponseWriter, r *http.Request) {
 
 // GET /api/shop/products — staf. Default hanya aktif; ?all=1 untuk admin.
 func (s *Server) ListShopProducts(w http.ResponseWriter, r *http.Request) {
-	query := `SELECT p.id, p.category_id, c.name, p.name, p.price, p.image_url, p.stock, p.is_active
+	query := `SELECT p.id, p.category_id, c.name, p.name, p.price, p.image_url, p.stock, p.is_active, p.tax_rate_type
 		FROM shop_products p JOIN shop_categories c ON c.id = p.category_id`
 	if r.URL.Query().Get("all") != "1" {
 		query += " WHERE p.is_active = 1"
@@ -99,7 +102,7 @@ func (s *Server) ListShopProducts(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var p ShopProduct
 		var active int
-		if err := rows.Scan(&p.ID, &p.CategoryID, &p.Category, &p.Name, &p.Price, &p.ImageURL, &p.Stock, &active); err == nil {
+		if err := rows.Scan(&p.ID, &p.CategoryID, &p.Category, &p.Name, &p.Price, &p.ImageURL, &p.Stock, &active, &p.TaxRateType); err == nil {
 			p.IsActive = active == 1
 			out = append(out, p)
 		}
@@ -108,12 +111,13 @@ func (s *Server) ListShopProducts(w http.ResponseWriter, r *http.Request) {
 }
 
 type shopProductBody struct {
-	CategoryID *int64  `json:"category_id"`
-	Name       *string `json:"name"`
-	Price      *int    `json:"price"`
-	ImageURL   *string `json:"image_url"`
-	Stock      *int    `json:"stock"`
-	IsActive   *bool   `json:"is_active"`
+	CategoryID  *int64  `json:"category_id"`
+	Name        *string `json:"name"`
+	Price       *int    `json:"price"`
+	ImageURL    *string `json:"image_url"`
+	Stock       *int    `json:"stock"`
+	IsActive    *bool   `json:"is_active"`
+	TaxRateType *string `json:"tax_rate_type"`
 }
 
 func validateShopProduct(b shopProductBody, creating bool) string {
@@ -125,6 +129,11 @@ func validateShopProduct(b shopProductBody, creating bool) string {
 	}
 	if b.Price != nil && *b.Price < 0 {
 		return "harga tidak boleh negatif"
+	}
+	if b.TaxRateType != nil {
+		if _, ok := validTaxRateType(*b.TaxRateType, "reduced"); !ok {
+			return "tarif pajak harus standard atau reduced"
+		}
 	}
 	if b.Stock != nil && *b.Stock < -1 {
 		return "stok minimal -1 (tidak dilacak)"
@@ -155,9 +164,13 @@ func (s *Server) CreateShopProduct(w http.ResponseWriter, r *http.Request) {
 	if body.IsActive != nil && !*body.IsActive {
 		active = 0
 	}
+	rateType := "reduced"
+	if body.TaxRateType != nil {
+		rateType, _ = validTaxRateType(*body.TaxRateType, "reduced")
+	}
 	res, err := s.DB.Exec(
-		"INSERT INTO shop_products(category_id, name, price, image_url, stock, is_active, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)",
-		*body.CategoryID, strings.TrimSpace(*body.Name), *body.Price, image, stock, active, time.Now().UTC().Format(time.RFC3339))
+		"INSERT INTO shop_products(category_id, name, price, image_url, stock, is_active, tax_rate_type, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+		*body.CategoryID, strings.TrimSpace(*body.Name), *body.Price, image, stock, active, rateType, time.Now().UTC().Format(time.RFC3339))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "gagal menyimpan produk toko (kategori tidak ditemukan?)")
 		return
@@ -207,6 +220,10 @@ func (s *Server) UpdateShopProduct(w http.ResponseWriter, r *http.Request) {
 		}
 		add("is_active", v)
 	}
+	if body.TaxRateType != nil {
+		rateType, _ := validTaxRateType(*body.TaxRateType, "reduced")
+		add("tax_rate_type", rateType)
+	}
 	if len(sets) == 0 {
 		writeError(w, http.StatusBadRequest, "tidak ada field yang diubah")
 		return
@@ -251,6 +268,35 @@ func (s *Server) DeleteShopProduct(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "is_active": false})
 }
 
+// existingShopSale mengembalikan penjualan toko tersimpan (anti-dobel)
+// lengkap dengan rincian pajaknya, tanpa hitung ulang pengaturan baru.
+func (s *Server) existingShopSale(idemKey string) (map[string]any, bool) {
+	var eid int64
+	var ecode, ecreated, breakdownRaw string
+	var esub, etax, etotal, epaid, echange, eincluded, eenabled, epercent int
+	err := s.DB.QueryRow(`SELECT id, code, subtotal, tax_amount, total, amount_paid, change_amount, created_at, tax_breakdown_json, tax_included, tax_enabled, tax_percent FROM shop_sales WHERE idempotency_key = ?`, idemKey).
+		Scan(&eid, &ecode, &esub, &etax, &etotal, &epaid, &echange, &ecreated, &breakdownRaw, &eincluded, &eenabled, &epercent)
+	if err != nil {
+		return nil, false
+	}
+	eitems := []ShopSaleItem{}
+	rows, _ := s.DB.Query("SELECT product_id, name_snapshot, price_snapshot, qty, subtotal, tax_rate_type, tax_percent_snapshot FROM shop_sale_items WHERE sale_id = ?", eid)
+	if rows != nil {
+		for rows.Next() {
+			var it ShopSaleItem
+			if rows.Scan(&it.ProductID, &it.Name, &it.Price, &it.Qty, &it.Subtotal, &it.TaxRateType, &it.TaxPercent) == nil {
+				eitems = append(eitems, it)
+			}
+		}
+		rows.Close()
+	}
+	return map[string]any{"id": eid, "code": ecode, "source": "toko", "items": eitems, "subtotal": esub,
+		"tax_amount": etax, "tax_percent": epercent, "tax_enabled": eenabled == 1,
+		"tax_included":  eincluded == 1 || (etax > 0 && etotal == esub),
+		"tax_breakdown": parseBreakdown(breakdownRaw),
+		"total":         etotal, "amount_paid": epaid, "change": echange, "created_at": ecreated, "duplicate": true}, true
+}
+
 // POST /api/shop/sales — staf (kasir/admin di meja kasir).
 // Body: {items:[{product_id, qty}], amount_paid}
 // Harga selalu dibaca ulang dari database; kurang bayar ditolak;
@@ -272,28 +318,9 @@ func (s *Server) CreateShopSale(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, idemKeyRequiredMsg)
 		return
 	}
-	{
-		var eid int64
-		var ecode string
-		var esub, etax, etotal, epaid, echange int
-		var ecreated string
-		err := s.DB.QueryRow(`SELECT id, code, subtotal, tax_amount, total, amount_paid, change_amount, created_at FROM shop_sales WHERE idempotency_key = ?`, body.IdemKey).
-			Scan(&eid, &ecode, &esub, &etax, &etotal, &epaid, &echange, &ecreated)
-		if err == nil {
-			eitems := []ShopSaleItem{}
-			rows, _ := s.DB.Query("SELECT product_id, name_snapshot, price_snapshot, qty, subtotal FROM shop_sale_items WHERE sale_id = ?", eid)
-			if rows != nil {
-				for rows.Next() {
-					var it ShopSaleItem
-					if rows.Scan(&it.ProductID, &it.Name, &it.Price, &it.Qty, &it.Subtotal) == nil {
-						eitems = append(eitems, it)
-					}
-				}
-				rows.Close()
-			}
-			writeJSON(w, http.StatusCreated, map[string]any{"id": eid, "code": ecode, "source": "toko", "items": eitems, "subtotal": esub, "tax_amount": etax, "total": etotal, "amount_paid": epaid, "change": echange, "created_at": ecreated, "duplicate": true})
-			return
-		}
+	if existing, ok := s.existingShopSale(body.IdemKey); ok {
+		writeJSON(w, http.StatusCreated, existing)
+		return
 	}
 	if len(body.Items) == 0 {
 		writeError(w, http.StatusBadRequest, "keranjang toko masih kosong")
@@ -315,7 +342,9 @@ func (s *Server) CreateShopSale(w http.ResponseWriter, r *http.Request) {
 
 	// Tax dibaca sebelum transaksi: koneksi SQLite hanya satu, query
 	// pengaturan di tengah transaksi terbuka akan deadlock.
-	taxEnabled, taxPercent, taxLabel := s.taxSettings()
+	cfg := s.taxConfig()
+	taxEnabled, taxPercent, taxLabel := cfg.Enabled, cfg.Percent, cfg.Label
+	taxExcluded := cfg.Excluded
 	tx, err := s.DB.Begin()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "gagal memulai transaksi toko")
@@ -326,10 +355,10 @@ func (s *Server) CreateShopSale(w http.ResponseWriter, r *http.Request) {
 	items := []ShopSaleItem{}
 	subtotal := 0
 	for _, pid := range order {
-		var name string
+		var name, rateType string
 		var price, stock, active int
-		err := tx.QueryRow("SELECT name, price, stock, is_active FROM shop_products WHERE id = ?", pid).
-			Scan(&name, &price, &stock, &active)
+		err := tx.QueryRow("SELECT name, price, stock, is_active, tax_rate_type FROM shop_products WHERE id = ?", pid).
+			Scan(&name, &price, &stock, &active, &rateType)
 		if err == sql.ErrNoRows {
 			writeError(w, http.StatusBadRequest, "produk toko tidak ditemukan")
 			return
@@ -355,11 +384,14 @@ func (s *Server) CreateShopSale(w http.ResponseWriter, r *http.Request) {
 		}
 		line := price * qty
 		subtotal += line
-		items = append(items, ShopSaleItem{ProductID: pid, Name: name, Price: price, Qty: qty, Subtotal: line})
+		items = append(items, ShopSaleItem{ProductID: pid, Name: name, Price: price, Qty: qty, Subtotal: line, TaxRateType: rateType, TaxPercent: cfg.percentFor(rateType)})
 	}
 
-	taxAmount := db.CalcTax(subtotal, taxPercent, taxEnabled)
-	total := subtotal + taxAmount
+	parts := []db.TaxGroup{}
+	for _, it := range items {
+		parts = append(parts, db.TaxGroup{RateType: it.TaxRateType, Percent: it.TaxPercent, Subtotal: it.Subtotal})
+	}
+	groups, taxAmount, total := db.CalcTaxGroups(parts, taxEnabled, taxExcluded)
 	if body.AmountPaid < total {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("uang kurang %d yen", total-body.AmountPaid))
 		return
@@ -371,34 +403,17 @@ func (s *Server) CreateShopSale(w http.ResponseWriter, r *http.Request) {
 	tmpCode := fmt.Sprintf("SLR-T-TMP-%d", time.Now().UnixNano())
 	res, err := tx.Exec(
 		`INSERT INTO shop_sales(code, subtotal, tax_percent, tax_enabled, tax_amount, total,
-		 amount_paid, change_amount, cashier_id, created_at, idempotency_key) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 amount_paid, change_amount, cashier_id, created_at, idempotency_key, tax_breakdown_json, tax_included) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		tmpCode, subtotal, taxPercent, boolInt(taxEnabled), taxAmount, total,
-		body.AmountPaid, change, user.ID, now, nullStr(body.IdemKey))
+		body.AmountPaid, change, user.ID, now, nullStr(body.IdemKey), breakdownJSON(groups), boolInt(!taxExcluded))
 	if err != nil {
 		if isUniqueErr(err) {
 			// Request bersamaan dengan kunci yang sama sudah
 			// tercatat: batalkan transaksi ini (stok kembali)
 			// lalu kembalikan penjualan yang sudah ada.
 			_ = tx.Rollback()
-			var eid int64
-			var ecode string
-			var esub, etax, etotal, epaid, echange int
-			var ecreated string
-			qerr := s.DB.QueryRow(`SELECT id, code, subtotal, tax_amount, total, amount_paid, change_amount, created_at FROM shop_sales WHERE idempotency_key = ?`, body.IdemKey).
-				Scan(&eid, &ecode, &esub, &etax, &etotal, &epaid, &echange, &ecreated)
-			if qerr == nil {
-				eitems := []ShopSaleItem{}
-				rows, _ := s.DB.Query("SELECT product_id, name_snapshot, price_snapshot, qty, subtotal FROM shop_sale_items WHERE sale_id = ?", eid)
-				if rows != nil {
-					for rows.Next() {
-						var it ShopSaleItem
-						if rows.Scan(&it.ProductID, &it.Name, &it.Price, &it.Qty, &it.Subtotal) == nil {
-							eitems = append(eitems, it)
-						}
-					}
-					rows.Close()
-				}
-				writeJSON(w, http.StatusCreated, map[string]any{"id": eid, "code": ecode, "source": "toko", "items": eitems, "subtotal": esub, "tax_amount": etax, "total": etotal, "amount_paid": epaid, "change": echange, "created_at": ecreated, "duplicate": true})
+			if existing, ok := s.existingShopSale(body.IdemKey); ok {
+				writeJSON(w, http.StatusCreated, existing)
 				return
 			}
 		}
@@ -413,8 +428,8 @@ func (s *Server) CreateShopSale(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, it := range items {
 		if _, err := tx.Exec(
-			"INSERT INTO shop_sale_items(sale_id, product_id, name_snapshot, price_snapshot, qty, subtotal) VALUES(?, ?, ?, ?, ?, ?)",
-			saleID, it.ProductID, it.Name, it.Price, it.Qty, it.Subtotal); err != nil {
+			"INSERT INTO shop_sale_items(sale_id, product_id, name_snapshot, price_snapshot, qty, subtotal, tax_rate_type, tax_percent_snapshot) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+			saleID, it.ProductID, it.Name, it.Price, it.Qty, it.Subtotal, it.TaxRateType, it.TaxPercent); err != nil {
 			writeError(w, http.StatusInternalServerError, "gagal menyimpan item penjualan toko")
 			return
 		}
@@ -427,7 +442,7 @@ func (s *Server) CreateShopSale(w http.ResponseWriter, r *http.Request) {
 		"id": saleID, "code": code, "source": "toko",
 		"items": items, "subtotal": subtotal,
 		"tax_label": taxLabel, "tax_percent": taxPercent, "tax_enabled": taxEnabled,
-		"tax_amount": taxAmount, "total": total,
+		"tax_amount": taxAmount, "tax_included": !taxExcluded, "tax_breakdown": groups, "total": total,
 		"amount_paid": body.AmountPaid, "change": change,
 		"created_at": now,
 	})
@@ -476,7 +491,7 @@ func (s *Server) QuickCreateShopProduct(w http.ResponseWriter, r *http.Request) 
 		catID, _ = res.LastInsertId()
 	}
 	res, err := s.DB.Exec(
-		"INSERT INTO shop_products(category_id, name, price, stock, is_active, created_at) VALUES(?, ?, ?, -1, 1, ?)",
+		"INSERT INTO shop_products(category_id, name, price, stock, is_active, tax_rate_type, created_at) VALUES(?, ?, ?, -1, 1, 'reduced', ?)",
 		catID, name, body.Price, nowStr())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "gagal menyimpan produk baru")

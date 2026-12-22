@@ -21,25 +21,29 @@ type OrderItem struct {
 	Variants      []any  `json:"variants"`
 	Note          string `json:"note"`
 	Subtotal      int    `json:"subtotal"`
+	TaxRateType   string `json:"tax_rate_type"`
+	TaxPercent    int    `json:"tax_percent"`
 }
 
 type Order struct {
-	ID          int64       `json:"id"`
-	BillCode    string      `json:"bill_code"`
-	TableID     int64       `json:"table_id"`
-	TableNumber int         `json:"table_number"`
-	Source      string      `json:"source"`
-	Status      string      `json:"status"`
-	Subtotal    int         `json:"subtotal"`
-	TaxPercent  int         `json:"tax_percent"`
-	TaxEnabled  bool        `json:"tax_enabled"`
-	TaxAmount   int         `json:"tax_amount"`
-	Total       int         `json:"total"`
-	Note        string      `json:"note"`
-	CreatedAt   string      `json:"created_at"`
-	PaidAt      *string     `json:"paid_at"`
-	RoutingMode string      `json:"routing_mode"`
-	Items       []OrderItem `json:"items"`
+	ID           int64         `json:"id"`
+	BillCode     string        `json:"bill_code"`
+	TableID      int64         `json:"table_id"`
+	TableNumber  int           `json:"table_number"`
+	Source       string        `json:"source"`
+	Status       string        `json:"status"`
+	Subtotal     int           `json:"subtotal"`
+	TaxPercent   int           `json:"tax_percent"`
+	TaxEnabled   bool          `json:"tax_enabled"`
+	TaxAmount    int           `json:"tax_amount"`
+	TaxIncluded  bool          `json:"tax_included"`
+	TaxBreakdown []db.TaxGroup `json:"tax_breakdown"`
+	Total        int           `json:"total"`
+	Note         string        `json:"note"`
+	CreatedAt    string        `json:"created_at"`
+	PaidAt       *string       `json:"paid_at"`
+	RoutingMode  string        `json:"routing_mode"`
+	Items        []OrderItem   `json:"items"`
 }
 
 // Input item pesanan dari pelanggan/kasir.
@@ -182,21 +186,15 @@ func (s *Server) createOrder(body createOrderInput, source string, sendToKitchen
 		return nil, fmt.Errorf("table_id dan item kosong tidak boleh: isi meja dan minimal 1 menu")
 	}
 
-	// Tax: pakai override dari request kalau ada, kalau tidak pakai settings.
-	enabled, percent, _ := s.taxSettings()
-	if body.TaxEnabled != nil {
-		enabled = *body.TaxEnabled
-	}
-	if body.TaxPercent != nil {
-		if *body.TaxPercent < 0 || *body.TaxPercent > 100 {
-			return nil, fmt.Errorf("tax_percent harus 0-100")
-		}
-		percent = *body.TaxPercent
-	}
+	// Pajak hanya dari pengaturan Admin; override di request
+	// (pelanggan/kasir/tab lama) DIABAIKAN.
+	_ = body.TaxEnabled
+	_ = body.TaxPercent
+	cfg := s.taxConfig()
 
 	// Ulangi sampai bill_code unik (jarang bentrok, tapi aman untuk demo).
 	for attempt := 0; attempt < 5; attempt++ {
-		order, err := s.createOrderOnce(body, source, sendToKitchen, enabled, percent)
+		order, err := s.createOrderOnce(body, source, sendToKitchen, cfg)
 		if err != nil && isUniqueErr(err) {
 			// Bentrok bisa dari kunci anti-dobel (request bersamaan
 			// yang sama): kembalikan order yang sudah tercatat.
@@ -211,7 +209,7 @@ func (s *Server) createOrder(body createOrderInput, source string, sendToKitchen
 	return nil, fmt.Errorf("gagal membuat bill_code unik, coba lagi")
 }
 
-func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKitchen bool, taxEnabled bool, taxPercent int) (*Order, error) {
+func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKitchen bool, cfg taxConfig) (*Order, error) {
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return nil, err
@@ -249,6 +247,7 @@ func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKit
 		unitPrice int
 		subtotal  int
 		variants  []map[string]any
+		rateType  string
 	}
 	prepared := []preparedItem{}
 	subtotal := 0
@@ -261,13 +260,14 @@ func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKit
 			return nil, fmt.Errorf("qty harus lebih dari 0")
 		}
 		var menu struct {
-			Name   string
-			Price  int
-			Stock  int
-			Active int
+			Name     string
+			Price    int
+			Stock    int
+			Active   int
+			RateType string
 		}
-		err := tx.QueryRow("SELECT name, price, stock, is_active FROM menu_items WHERE id = ?",
-			item.MenuID).Scan(&menu.Name, &menu.Price, &menu.Stock, &menu.Active)
+		err := tx.QueryRow("SELECT name, price, stock, is_active, tax_rate_type FROM menu_items WHERE id = ?",
+			item.MenuID).Scan(&menu.Name, &menu.Price, &menu.Stock, &menu.Active, &menu.RateType)
 		if err == sql.ErrNoRows {
 			return nil, fmt.Errorf("menu tidak ditemukan (id %d)", item.MenuID)
 		} else if err != nil {
@@ -320,15 +320,22 @@ func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKit
 		subtotal += itemSubtotal
 		prepared = append(prepared, preparedItem{
 			input: item, name: menu.Name, unitPrice: unitPrice,
-			subtotal: itemSubtotal, variants: variantList,
+			subtotal: itemSubtotal, variants: variantList, rateType: menu.RateType,
 		})
 	}
 
-	taxAmount := db.CalcTax(subtotal, taxPercent, taxEnabled)
-	total := subtotal + taxAmount
+	parts := []db.TaxGroup{}
+	for _, pr := range prepared {
+		parts = append(parts, db.TaxGroup{RateType: pr.rateType, Percent: cfg.percentFor(pr.rateType), Subtotal: pr.subtotal})
+	}
+	groups, taxAmount, total := db.CalcTaxGroups(parts, cfg.Enabled, cfg.Excluded)
 	taxEnabledInt := 0
-	if taxEnabled {
+	if cfg.Enabled {
 		taxEnabledInt = 1
+	}
+	taxIncludedInt := 0
+	if !cfg.Excluded {
+		taxIncludedInt = 1
 	}
 	status := "baru"
 	if source == "kasir_manual" && !sendToKitchen {
@@ -337,9 +344,9 @@ func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKit
 
 	now := nowStr()
 	res, err := tx.Exec(
-		`INSERT INTO orders(bill_code, table_id, source, status, subtotal, tax_percent, tax_enabled, tax_amount, total, note, created_at, idempotency_key)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		billCode, body.TableID, source, status, subtotal, taxPercent, taxEnabledInt, taxAmount, total, body.Note, now, nullStr(body.IdemKey))
+		`INSERT INTO orders(bill_code, table_id, source, status, subtotal, tax_percent, tax_enabled, tax_amount, total, note, created_at, idempotency_key, tax_breakdown_json, tax_included)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		billCode, body.TableID, source, status, subtotal, cfg.Percent, taxEnabledInt, taxAmount, total, body.Note, now, nullStr(body.IdemKey), breakdownJSON(groups), taxIncludedInt)
 	if err != nil {
 		return nil, err
 	}
@@ -349,9 +356,9 @@ func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKit
 	for _, p := range prepared {
 		variantsJSON, _ := json.Marshal(p.variants)
 		if _, err := tx.Exec(
-			`INSERT INTO order_items(order_id, menu_id, name_snapshot, price_snapshot, qty, variants_json, note, subtotal)
-			 VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-			orderID, p.input.MenuID, p.name, p.unitPrice, p.input.Qty, string(variantsJSON), p.input.Note, p.subtotal); err != nil {
+			`INSERT INTO order_items(order_id, menu_id, name_snapshot, price_snapshot, qty, variants_json, note, subtotal, tax_rate_type, tax_percent_snapshot)
+			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			orderID, p.input.MenuID, p.name, p.unitPrice, p.input.Qty, string(variantsJSON), p.input.Note, p.subtotal, p.rateType, cfg.percentFor(p.rateType)); err != nil {
 			return nil, err
 		}
 		res, err := tx.Exec(
@@ -385,24 +392,33 @@ func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKit
 // getOrder mengambil satu order lengkap dengan item-itemnya.
 func (s *Server) getOrder(id int64) (*Order, error) {
 	var o Order
-	var taxEnabledInt int
+	var taxEnabledInt, taxIncludedInt int
+	var breakdownRaw string
 	err := s.DB.QueryRow(
 		`SELECT o.id, o.bill_code, o.table_id, t.number, o.source, o.status, o.subtotal,
-		        o.tax_percent, o.tax_enabled, o.tax_amount, o.total, o.note, o.created_at, o.paid_at
+		        o.tax_percent, o.tax_enabled, o.tax_amount, o.total, o.note, o.created_at, o.paid_at, o.tax_breakdown_json, o.tax_included
 		 FROM orders o JOIN tables t ON t.id = o.table_id WHERE o.id = ?`, id,
 	).Scan(&o.ID, &o.BillCode, &o.TableID, &o.TableNumber, &o.Source, &o.Status,
-		&o.Subtotal, &o.TaxPercent, &taxEnabledInt, &o.TaxAmount, &o.Total, &o.Note, &o.CreatedAt, &o.PaidAt)
+		&o.Subtotal, &o.TaxPercent, &taxEnabledInt, &o.TaxAmount, &o.Total, &o.Note, &o.CreatedAt, &o.PaidAt, &breakdownRaw, &taxIncludedInt)
 	if err != nil {
 		return nil, err
 	}
 	o.TaxEnabled = taxEnabledInt == 1
+	// Mode tersimpan terbaca dari angka: pajak ada tapi total =
+	// subtotal berarti harga sudah termasuk pajak.
+	o.TaxIncluded = taxIncludedInt == 1 || (o.TaxAmount > 0 && o.Total == o.Subtotal)
+	o.TaxBreakdown = parseBreakdown(breakdownRaw)
+	if len(o.TaxBreakdown) == 0 && o.Subtotal > 0 {
+		// Order lama sebelum dua tarif: satu kelompok tarif lama.
+		o.TaxBreakdown = []db.TaxGroup{{RateType: "standard", Percent: o.TaxPercent, Subtotal: o.Subtotal, TaxAmount: o.TaxAmount}}
+	}
 	o.Items = s.loadOrderItems(id)
 	return &o, nil
 }
 
 func (s *Server) loadOrderItems(orderID int64) []OrderItem {
 	rows, err := s.DB.Query(
-		"SELECT id, menu_id, name_snapshot, price_snapshot, qty, variants_json, note, subtotal FROM order_items WHERE order_id = ? ORDER BY id",
+		"SELECT id, menu_id, name_snapshot, price_snapshot, qty, variants_json, note, subtotal, tax_rate_type, tax_percent_snapshot FROM order_items WHERE order_id = ? ORDER BY id",
 		orderID)
 	if err != nil {
 		return []OrderItem{}
@@ -412,7 +428,7 @@ func (s *Server) loadOrderItems(orderID int64) []OrderItem {
 	for rows.Next() {
 		var it OrderItem
 		var variantsJSON string
-		if err := rows.Scan(&it.ID, &it.MenuID, &it.Name, &it.PriceSnapshot, &it.Qty, &variantsJSON, &it.Note, &it.Subtotal); err != nil {
+		if err := rows.Scan(&it.ID, &it.MenuID, &it.Name, &it.PriceSnapshot, &it.Qty, &variantsJSON, &it.Note, &it.Subtotal, &it.TaxRateType, &it.TaxPercent); err != nil {
 			continue
 		}
 		_ = json.Unmarshal([]byte(variantsJSON), &it.Variants)

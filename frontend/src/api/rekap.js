@@ -253,13 +253,13 @@ export function printRecap({ rows = [], period = '', printedBy = '-', truncated 
   <table class="summary">
     <tr><td>Jumlah tagihan</td><td><strong>${recap.count}</strong></td></tr>
     <tr><td>Subtotal</td><td>${formatYen(recap.subtotalTotal)}</td></tr>
-    <tr><td>Tax</td><td>${formatYen(recap.taxTotal)}</td></tr>
+    <tr><td>Pajak konsumsi</td><td>${formatYen(recap.taxTotal)}</td></tr>
     <tr><td>Total penjualan</td><td><strong>${formatYen(recap.salesTotal)}</strong></td></tr>
   </table>
   <table class="detail">
     <thead><tr>
       <th>Waktu bayar</th><th class="c">Meja</th><th>Kode tagihan</th><th>Kasir</th>
-      <th class="r">Subtotal</th><th class="r">Tax</th><th class="r">Total</th>
+      <th class="r">Subtotal</th><th class="r">Pajak konsumsi</th><th class="r">Total</th>
       <th class="r">Dibayar</th><th class="r">Kembalian</th>
     </tr></thead>
     <tbody>${detailRows}</tbody>
@@ -346,7 +346,7 @@ export function buildRecapPdfBytes({
     { key: 'kode', label: 'Kode tagihan', width: 64, align: 'left' },
     { key: 'kasir', label: 'Kasir', width: 60, align: 'left' },
     { key: 'subtotal', label: 'Subtotal', width: 56, align: 'right' },
-    { key: 'tax', label: 'Tax', width: 46, align: 'right' },
+    { key: 'tax', label: 'Pajak konsumsi', width: 46, align: 'right' },
     { key: 'total', label: 'Total', width: 56, align: 'right' },
     { key: 'dibayar', label: 'Dibayar', width: 58, align: 'right' },
     { key: 'kembalian', label: 'Kembalian', width: 57.28, align: 'right' },
@@ -436,7 +436,7 @@ export function buildRecapPdfBytes({
   const summaryLines = [
     ['Jumlah tagihan', String(recap.count), 'F1'],
     ['Subtotal', formatYen(recap.subtotalTotal), 'F1'],
-    ['Tax', formatYen(recap.taxTotal), 'F1'],
+    ['Pajak konsumsi', formatYen(recap.taxTotal), 'F1'],
     ['Total penjualan', formatYen(recap.salesTotal), 'F2'],
   ]
   summaryLines.forEach(([label, value, font], i) => {

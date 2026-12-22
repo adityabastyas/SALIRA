@@ -83,6 +83,16 @@ data class PrintItem(
     val subtotal: Int,
     val formattedSubtotal: String,
     val formattedUnit: String = "",
+    val taxRateType: String = "standard",
+)
+
+data class TaxGroupLine(
+    val rateType: String,
+    val percent: Int,
+    val subtotal: Int,
+    val taxAmount: Int,
+    val formattedSubtotal: String,
+    val formattedTaxAmount: String,
 )
 
 data class FormattedAmounts(
@@ -106,6 +116,7 @@ data class PrintPayload(
     val taxLabel: String,
     val taxPercent: Int,
     val taxEnabled: Boolean,
+    val taxIncluded: Boolean = false,
     val taxAmount: Int,
     val total: Int,
     val amountPaid: Int,
@@ -118,6 +129,7 @@ data class PrintPayload(
     val formattedAmounts: FormattedAmounts,
     val restaurantPhone: String = "",
     val restaurantAddress: String = "",
+    val taxBreakdown: List<TaxGroupLine> = emptyList(),
 ) {
     companion object {
         // Parser JSON minimal berbasis JSONObject bawaan Android
@@ -146,11 +158,27 @@ data class PrintPayload(
                                 subtotal = it.optInt("subtotal", 0),
                                 formattedSubtotal = it.optString("formatted_subtotal", ""),
                                 formattedUnit = it.optString("formatted_unit", ""),
+                                taxRateType = it.optString("tax_rate_type", "standard"),
                             )
                         )
                     }
                 }
                 val fa = root.optJSONObject("formatted_amounts")
+                val breakdown = mutableListOf<TaxGroupLine>()
+                val bJson = root.optJSONArray("tax_breakdown")
+                if (bJson != null) {
+                    for (i in 0 until bJson.length()) {
+                        val g = bJson.optJSONObject(i) ?: continue
+                        breakdown.add(TaxGroupLine(
+                            rateType = g.optString("rate_type", "standard"),
+                            percent = g.optInt("percent", 0),
+                            subtotal = g.optInt("subtotal", 0),
+                            taxAmount = g.optInt("tax_amount", 0),
+                            formattedSubtotal = g.optString("formatted_subtotal", ""),
+                            formattedTaxAmount = g.optString("formatted_tax_amount", ""),
+                        ))
+                    }
+                }
                 PrintPayload(
                     jobId = root.optString("job_id", ""),
                     kind = root.optString("kind", ""),
@@ -164,6 +192,7 @@ data class PrintPayload(
                     taxLabel = root.optString("tax_label", "Tax"),
                     taxPercent = root.optInt("tax_percent", 0),
                     taxEnabled = root.optBoolean("tax_enabled", false),
+                    taxIncluded = root.optBoolean("tax_included", false),
                     taxAmount = root.optInt("tax_amount", 0),
                     total = root.optInt("total", 0),
                     amountPaid = root.optInt("amount_paid", 0),
@@ -182,6 +211,7 @@ data class PrintPayload(
                     ),
                     restaurantPhone = root.optString("restaurant_phone", ""),
                     restaurantAddress = root.optString("restaurant_address", ""),
+                    taxBreakdown = breakdown,
                 )
             } catch (_: Exception) {
                 null

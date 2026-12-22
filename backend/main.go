@@ -48,6 +48,10 @@ var tabehodaiItemsSQL string
 var idempotencySQL string
 var _ = idempotencySQL
 
+//go:embed migrations/009_dua_tarif_pajak.sql
+var duaTarifPajakSQL string
+var _ = duaTarifPajakSQL
+
 func main() {
 	loadEnvFile(".env") // file .env opsional; kalau tidak ada, pakai environment biasa
 
@@ -88,6 +92,10 @@ func main() {
 	}
 	if err := db.Migrate(conn, tabehodaiItemsSQL); err != nil {
 		logger.Error("gagal migrasi item tabehodai", "error", err)
+		os.Exit(1)
+	}
+	if err := db.EnsureTaxRateColumns(conn); err != nil {
+		logger.Error("gagal migrasi dua tarif pajak", "error", err)
 		os.Exit(1)
 	}
 	if err := db.EnsureIdempotencyColumns(conn); err != nil {

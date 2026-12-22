@@ -142,7 +142,9 @@ func Seed(conn *sql.DB) error {
 		"routing_mode":               "keduanya", // dapur | kasir | keduanya
 		"tax_enabled":                "1",
 		"tax_percent":                "10",
-		"tax_label":                  "Tax",
+		"tax_label":                  "Pajak konsumsi",
+		"tax_percent_reduced":        "8",
+		"tax_excluded":               "1", // 1 = harga belum termasuk pajak (ditambah di atas)
 		"printer_enabled":            "1",
 		"printer_mode":               "gabung", // gabung | pisah
 		"cashier_printer_enabled":    "1",

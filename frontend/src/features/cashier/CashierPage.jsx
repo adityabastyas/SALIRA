@@ -49,10 +49,7 @@ import './CashierPage.css'
 //   bukan jumlah total tiap order.
 // - Buka tagihan lewat kode struk (scan barcode = ketik kode + Enter)
 //   atau lewat nomor meja kalau kertasnya hilang.
-// - Tax boleh diubah kasir untuk tagihan itu saja (persen/on-off +
-//   catatan); perubahan dicatat backend di history pembayaran. Kalau
-//   Tax tidak diubah, field tax_* tidak dikirim supaya tidak tercatat
-//   sebagai override.
+// - Tax hanya dari pengaturan Admin; kasir tidak mengubah per tagihan.
 // - Pesanan manual hanya untuk role kasir (backend menolak admin
 //   dengan 403). Kalau yang login admin, bagian manual dinonaktifkan
 //   dengan penjelasan; tagihan, bayar, dan history tetap bisa dibuka.
@@ -77,11 +74,50 @@ function variantLabel(variant) {
   return variant.option || variant.name || ''
 }
 
-// Sama persis dengan CalcTax di backend (internal/db/db.go):
-// round(subtotal * persen / 100), 0 kalau Tax mati.
-function calcTax(subtotal, percent, enabled) {
-  if (!enabled || percent <= 0 || subtotal <= 0) return 0
-  return Math.floor((subtotal * percent + 50) / 100)
+// Sama persis dengan CalcTaxTotal di backend (internal/db/db.go).
+// excluded=true harga belum termasuk pajak: pajak ditambah di atas,
+// round(subtotal*persen/100) seperti perilaku lama.
+// excluded=false harga sudah termasuk pajak: total = subtotal,
+// pajak = porsi di dalamnya, floor(total*persen/(100+persen))
+// (内消費税 dibulatkan ke bawah, 切り捨て).
+function calcTaxTotal(subtotal, percent, enabled, excluded = true) {
+  if (!enabled || percent <= 0 || subtotal <= 0) return { tax: 0, total: subtotal }
+  if (excluded) {
+    const tax = Math.floor((subtotal * percent + 50) / 100)
+    return { tax, total: subtotal + tax }
+  }
+  return { tax: Math.floor((subtotal * percent) / (100 + percent)), total: subtotal }
+}
+
+// Dua tarif: parts = [{rate_type, subtotal}], persen dari pengaturan.
+// Pembulatan sekali per kelompok, sama dengan backend CalcTaxGroups.
+function calcTaxGroups(parts, settings) {
+  const enabled = settings?.tax_enabled ?? true
+  const excluded = settings?.tax_excluded ?? true
+  const percentFor = (rt) => (rt === 'reduced'
+    ? (settings?.tax_percent_reduced ?? 8)
+    : (settings?.tax_percent_standard ?? settings?.tax_percent ?? 10))
+  const merged = new Map()
+  for (const part of parts) {
+    if (!part.subtotal) continue
+    const rt = part.rate_type === 'reduced' ? 'reduced' : 'standard'
+    const cur = merged.get(rt) || { rate_type: rt, percent: percentFor(rt), subtotal: 0 }
+    cur.subtotal += part.subtotal
+    merged.set(rt, cur)
+  }
+  const groups = ['standard', 'reduced'].filter((rt) => merged.has(rt)).map((rt) => {
+    const g = merged.get(rt)
+    return { ...g, tax_amount: calcTaxTotal(g.subtotal, g.percent, enabled, excluded).tax }
+  })
+  const tax = groups.reduce((n, g) => n + g.tax_amount, 0)
+  const subtotal = groups.reduce((n, g) => n + g.subtotal, 0)
+  return { groups, tax, total: excluded ? subtotal + tax : subtotal }
+}
+
+function taxBreakdownText(groups, included) {
+  return (groups || []).map((g) => included
+    ? `(${g.percent}%対象 ${formatYen(g.subtotal)} 内消費税${g.percent}% ${formatYen(g.tax_amount)})`
+    : `${g.percent}%対象 ${formatYen(g.subtotal)} 消費税${g.percent}% ${formatYen(g.tax_amount)}`).join(' · ')
 }
 
 function parseAmount(text) {
@@ -161,9 +197,6 @@ export default function CashierPage() {
   const [billError, setBillError] = useState('')
   const [openingBill, setOpeningBill] = useState(false)
   const [amountText, setAmountText] = useState('')
-  const [taxEnabled, setTaxEnabled] = useState(true)
-  const [taxPercent, setTaxPercent] = useState(10)
-  const [taxNote, setTaxNote] = useState('')
   const [paying, setPaying] = useState(false)
   const [payError, setPayError] = useState('')
   const [payConfirm, setPayConfirm] = useState(false)
@@ -536,8 +569,9 @@ export default function CashierPage() {
     [shopProducts, shopCart],
   )
   const shopSubtotal = shopLines.reduce((sum, l) => sum + l.subtotal, 0)
-  const shopTax = calcTax(shopSubtotal, settings?.tax_percent ?? 10, settings?.tax_enabled ?? true)
-  const shopTotal = shopSubtotal + shopTax
+  const { groups: shopTaxGroups, tax: shopTax, total: shopTotal } = calcTaxGroups(
+    shopLines.map((l) => ({ rate_type: l.tax_rate_type, subtotal: l.subtotal })), settings,
+  )
   const shopPaid = parseAmount(shopPaidText)
 
   function shopAdd(product) {
@@ -623,18 +657,13 @@ export default function CashierPage() {
   // Preview bayar dihitung ulang di frontend dengan rumus yang sama
   // dengan backend, supaya kasir melihat angka final sebelum menekan
   // Bayar. Angka yang sah tetap jawaban backend setelah pembayaran.
+  // Pajak hanya dari pengaturan Admin, sudah dihitung backend di
+  // tagihan. Kasir tidak mengubah Tax per tagihan lagi.
   const payPreview = useMemo(() => {
     if (!selectedBill) return null
-    const taxAmount = calcTax(selectedBill.subtotal, taxPercent, taxEnabled)
-    const total = selectedBill.subtotal + taxAmount
     const paid = parseAmount(amountText)
-    return { taxAmount, total, paid, change: paid - total }
-  }, [selectedBill, taxPercent, taxEnabled, amountText])
-
-  const taxChanged = useMemo(() => {
-    if (!selectedBill) return false
-    return taxEnabled !== selectedBill.tax_enabled || taxPercent !== selectedBill.tax_percent
-  }, [selectedBill, taxEnabled, taxPercent])
+    return { taxAmount: selectedBill.tax_amount, total: selectedBill.total, paid, change: paid - selectedBill.total }
+  }, [selectedBill, amountText])
 
   async function confirmUnlock() {
     if (!selectedBill || unlocking) return
@@ -656,9 +685,6 @@ export default function CashierPage() {
     setBillError('')
     setPayError('')
     setLastPayment(null)
-    setTaxEnabled(bill.tax_enabled)
-    setTaxPercent(bill.tax_percent)
-    setTaxNote('')
     setAmountText('')
   }
 
@@ -716,11 +742,6 @@ export default function CashierPage() {
     setPayError('')
     try {
       const payload = { amount_paid: payPreview.paid, method: 'tunai', expected_total: payPreview.total }
-      if (taxChanged) {
-        payload.tax_percent = taxPercent
-        payload.tax_enabled = taxEnabled
-        payload.tax_note = taxNote.trim()
-      }
       const payment = await payBillByCode(selectedBill.bill_code, payload)
       const billSnapshot = selectedBill
       const paymentTimeLabel = new Date().toLocaleString('id-ID')
@@ -737,7 +758,6 @@ export default function CashierPage() {
       }
       setSelectedBill(null)
       setAmountText('')
-      setTaxNote('')
       await loadData()
       await loadHistoryData()
     } catch (err) {
@@ -815,7 +835,6 @@ export default function CashierPage() {
     // Tagihan + bayar
     setBills([]); setBillsReady(false); setBillCodeInput(''); setSelectedBill(null)
     setBillError(''); setAmountText('')
-    setTaxEnabled(settings?.tax_enabled ?? true); setTaxPercent(settings?.tax_percent ?? 10); setTaxNote('')
     setPayError(''); setPayConfirm(false); setUnlockConfirm(false)
     setLastPayment(null); setLastReceipt(null); setReceiptNotice('')
     // Manual
@@ -959,7 +978,7 @@ export default function CashierPage() {
     setSaleConfirm({
       kind: 'manual',
       title: 'Buat pesanan manual?',
-      message: `Meja ${table ? table.number : tableId}${sendToKitchen ? ' (dikirim ke dapur)' : ' (langsung siap dibayar)'}\n${lines}\nSubtotal: ${formatYen(manualSubtotal)} (Tax dihitung server)`,
+      message: `Meja ${table ? table.number : tableId}${sendToKitchen ? ' (dikirim ke dapur)' : ' (langsung siap dibayar)'}\n${lines}\nSubtotal: ${formatYen(manualSubtotal)} (pajak konsumsi dihitung server)`,
       confirmLabel: 'Ya, buat pesanan',
     })
   }
@@ -1412,9 +1431,9 @@ export default function CashierPage() {
                     </div>
                     <div>
                       <dt>
-                        {selectedBill.tax_label || 'Tax'}
-                        {taxEnabled
-                          ? ` ${taxPercent}%`
+                        Pajak konsumsi
+                        {selectedBill.tax_enabled
+                          ? `${selectedBill.tax_included ? ' (sudah termasuk di harga)' : ''}${(selectedBill.tax_breakdown || []).length > 1 ? ` — ${taxBreakdownText(selectedBill.tax_breakdown, selectedBill.tax_included)}` : ` ${(selectedBill.tax_breakdown?.[0]?.percent ?? selectedBill.tax_percent)}%`}`
                           : ' (tidak aktif)'}
                       </dt>
                       <dd>{formatYen(payPreview?.taxAmount || 0)}</dd>
@@ -1425,46 +1444,6 @@ export default function CashierPage() {
                     </div>
                   </dl>
 
-                  <fieldset className="cashier-tax-box">
-                    <legend>Tax untuk tagihan ini</legend>
-                    <label className="cashier-check">
-                      <input
-                        type="checkbox"
-                        checked={taxEnabled}
-                        onChange={(e) => setTaxEnabled(e.target.checked)}
-                      />
-                      <span>Tax aktif</span>
-                    </label>
-                    <label className="cashier-field">
-                      <span>Persen Tax (0–100)</span>
-                      <input
-                        type="number"
-                        min="0"
-                        max="100"
-                        value={taxPercent}
-                        onChange={(e) =>
-                          setTaxPercent(Math.max(0, Math.min(100, Number(e.target.value) || 0)))
-                        }
-                      />
-                    </label>
-                    {taxChanged && (
-                      <label className="cashier-field">
-                        <span>Catatan perubahan Tax (opsional, tercatat di history)</span>
-                        <input
-                          type="text"
-                          placeholder="Contoh: Tax ditiadakan atas permintaan pelanggan"
-                          value={taxNote}
-                          onChange={(e) => setTaxNote(e.target.value)}
-                        />
-                      </label>
-                    )}
-                    {taxChanged && (
-                      <p className="cashier-muted cashier-small">
-                        Perubahan ini hanya untuk tagihan ini dan dicatat di
-                        history. Pengaturan default Tax tidak berubah.
-                      </p>
-                    )}
-                  </fieldset>
 
                   <label className="cashier-field">
                     <span>Uang dibayar (tunai, ¥)</span>
@@ -1691,7 +1670,7 @@ export default function CashierPage() {
                     Subtotal <strong>{formatYen(manualSubtotal)}</strong>
                   </p>
                   <p className="cashier-muted cashier-small">
-                    Tax dihitung server saat pesanan dibuat, sesuai pengaturan.
+                    Pajak konsumsi dihitung server saat pesanan dibuat, sesuai pengaturan.
                   </p>
                 </>
               )}
@@ -1731,12 +1710,18 @@ export default function CashierPage() {
           const price = hodaiPrice === '' ? (settings?.tabehodai_price ?? 2000) : Number(hodaiPrice || 0)
           const extrasLines = shopProducts.filter((p) => hodaiCart[p.id] > 0)
           const extras = extrasLines.reduce((n, p) => n + p.price * hodaiCart[p.id], 0)
-          const tax = settings?.tax_enabled ? Math.round((extras * (settings?.tax_percent || 0)) / 100) : 0
-          const total = hodaiPeople * price + extras + tax
+          // Tabehodai sendiri tanpa pajak (keputusan lama); yang
+          // kena pajak hanya extras toko, tarifnya masing-masing.
+          const { groups: hodaiTaxGroups, tax, total: extrasTotal } = calcTaxGroups(
+            extrasLines.map((p) => ({ rate_type: p.tax_rate_type, subtotal: p.price * hodaiCart[p.id] })),
+            settings,
+          )
+          const total = hodaiPeople * price + extrasTotal
+          const taxIncluded = settings?.tax_excluded === false
           return (
           <section className="cashier-card" aria-label="Tabehodai">
             <h2>Tabehodai — 90 menit</h2>
-            <p className="cashier-muted">Tanpa meja. Tabehodai tanpa Tax, barang toko tambahan ikut Tax toko. Bayar sekali, satu struk.</p>
+            <p className="cashier-muted">Tanpa meja. Tabehodai tanpa pajak, barang toko tambahan kena tarifnya masing-masing. Bayar sekali, satu struk.</p>
             <div className="cashier-cart-actions" style={{ fontSize: 20 }}>
               <button type="button" onClick={() => setHodaiPeople(Math.max(1, hodaiPeople - 1))}>−</button>
               <strong>{hodaiPeople} orang</strong>
@@ -1776,7 +1761,7 @@ export default function CashierPage() {
                 ))}
               </ul>
             )}
-            <p>Tabehodai {formatYen(hodaiPeople * price)}{extras > 0 ? ` + barang ${formatYen(extras)}` : ''}{tax > 0 ? ` + Tax ${formatYen(tax)}` : ''}</p>
+            <p>Tabehodai {formatYen(hodaiPeople * price)}{extras > 0 ? ` + barang ${formatYen(extras)}` : ''}{tax > 0 ? (taxIncluded ? ` (pajak konsumsi di dalam harga ${formatYen(tax)})` : ` + pajak konsumsi ${formatYen(tax)}`) : ''}</p>
             <p>Total <strong>{formatYen(total)}</strong></p>
             <label className="cashier-field">
               <span>Uang dibayar (yen)</span>
@@ -1804,7 +1789,7 @@ export default function CashierPage() {
                 setSaleConfirm({
                   kind: 'tabehodai',
                   title: 'Catat tabehodai?',
-                  message: `${hodaiPeople} orang x ${formatYen(price)} = ${formatYen(hodaiPeople * price)}${extraLines ? `\n${extraLines}` : ''}${tax > 0 ? `\nTax barang: ${formatYen(tax)}` : ''}\nTotal: ${formatYen(total)}\nDibayar: ${formatYen(Number(hodaiPaid))}\nKembalian: ${formatYen(Number(hodaiPaid) - total)}`,
+                  message: `${hodaiPeople} orang x ${formatYen(price)} = ${formatYen(hodaiPeople * price)}${extraLines ? `\n${extraLines}` : ''}${tax > 0 ? `\nPajak konsumsi${taxIncluded ? ' (di dalam harga)' : ''}: ${formatYen(tax)}${hodaiTaxGroups.length > 1 ? ` (${taxBreakdownText(hodaiTaxGroups, taxIncluded)})` : ''}` : ''}\nTotal: ${formatYen(total)}\nDibayar: ${formatYen(Number(hodaiPaid))}\nKembalian: ${formatYen(Number(hodaiPaid) - total)}`,
                   confirmLabel: 'Ya, catat & bayar',
                   payload: { people: hodaiPeople, paid: Number(hodaiPaid), price, items },
                 })
@@ -1904,7 +1889,7 @@ export default function CashierPage() {
                 </li>
               ))}
             </ul>
-            <p>Subtotal {formatYen(shopSubtotal)} · {settings?.tax_label || 'Tax'} {formatYen(shopTax)} · <strong>Total {formatYen(shopTotal)}</strong></p>
+            <p>Subtotal {formatYen(shopSubtotal)} · Pajak konsumsi{settings?.tax_excluded === false ? ' (di dalam harga)' : ''} {formatYen(shopTax)}{shopTaxGroups.length > 1 ? ` (${taxBreakdownText(shopTaxGroups, settings?.tax_excluded === false)})` : ''} · <strong>Total {formatYen(shopTotal)}</strong></p>
             <label className="cashier-field">
               <span>Uang tunai diterima (yen)</span>
               <input type="text" inputMode="numeric" placeholder="Contoh: 2000" value={shopPaidText} onChange={(e) => setShopPaidText(e.target.value)} />
@@ -2041,11 +2026,11 @@ export default function CashierPage() {
                   <span className="cashier-muted cashier-small">
                     {new Date(row.created_at).toLocaleString('id-ID')} · Kasir: {row.cashier} ·{' '}
                     Dibayar {formatYen(row.amount_paid)} · Kembalian{' '}
-                    {formatYen(row.change_amount)} · Tax {row.tax_percent}%{' '}
+                    {formatYen(row.change_amount)} · Pajak konsumsi {row.tax_percent}%{' '}
                     {formatYen(row.tax_amount)}
                   </span>
                   {row.tax_note && (
-                    <span className="cashier-muted cashier-small">Catatan Tax: {row.tax_note}</span>
+                    <span className="cashier-muted cashier-small">Catatan pajak: {row.tax_note}</span>
                   )}
                   <button type="button" onClick={async () => {
                     if (historyOpen[row.payment_id]) { setHistoryOpen((prev) => ({ ...prev, [row.payment_id]: null })); return }

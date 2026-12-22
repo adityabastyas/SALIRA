@@ -147,13 +147,125 @@ func SetSetting(conn *sql.DB, key, value string) error {
 	return err
 }
 
-// CalcTax menghitung Tax dalam Rupiah (integer, dibulatkan ke Rupiah terdekat).
-// Rumus: round(subtotal * persen / 100). Kalau Tax dimatikan, hasilnya 0.
+// CalcTax menghitung pajak yang DITAMBAH di atas harga (harga belum
+// termasuk pajak): round(subtotal * persen / 100). Mati = 0.
 func CalcTax(subtotal, percent int, enabled bool) int {
 	if !enabled || percent <= 0 || subtotal <= 0 {
 		return 0
 	}
 	return int((int64(subtotal)*int64(percent) + 50) / 100)
+}
+
+// CalcTaxIncluded menghitung porsi pajak di DALAM harga yang sudah
+// termasuk pajak: floor(total * persen / (100 + persen)).
+// 内消費税 dibulatkan ke bawah (切り捨て) sekali per tarif per struk.
+// Contoh total 3200, 10% -> 290. Total bayar tidak berubah.
+func CalcTaxIncluded(total, percent int, enabled bool) int {
+	if !enabled || percent <= 0 || total <= 0 {
+		return 0
+	}
+	return int(int64(total) * int64(percent) / int64(100+percent))
+}
+
+// CalcTaxTotal: satu pintu hitung pajak dua mode.
+// excluded=true  harga belum termasuk pajak, total = subtotal + pajak.
+// excluded=false harga sudah termasuk pajak, total = subtotal,
+//
+//	pajak = porsi di dalam harga (rincian 内消費税).
+func CalcTaxTotal(subtotal, percent int, enabled, excluded bool) (taxAmount, total int) {
+	if excluded {
+		taxAmount = CalcTax(subtotal, percent, enabled)
+		return taxAmount, subtotal + taxAmount
+	}
+	return CalcTaxIncluded(subtotal, percent, enabled), subtotal
+}
+
+// TaxGroup adalah rincian pajak satu kelompok tarif (standar/ringan).
+// Disimpan sebagai JSON di transaksi supaya cetak ulang History tidak
+// menghitung ulang dari pengaturan Admin yang sudah berubah.
+type TaxGroup struct {
+	RateType  string `json:"rate_type"` // standard | reduced
+	Percent   int    `json:"percent"`
+	Subtotal  int    `json:"subtotal"`
+	TaxAmount int    `json:"tax_amount"`
+}
+
+// CalcTaxGroups menghitung pajak per kelompok tarif. Item dengan
+// rate_type+percent sama digabung dulu, pembulatan sekali per
+// kelompok: mode ditambah round, mode termasuk floor (内消費税).
+// Urutan hasil: standar dulu, lalu ringan.
+func CalcTaxGroups(inputs []TaxGroup, enabled, excluded bool) (groups []TaxGroup, taxAmount, total int) {
+	merged := map[string]*TaxGroup{}
+	order := []string{}
+	for _, in := range inputs {
+		if in.Subtotal == 0 {
+			continue
+		}
+		if in.RateType != "reduced" {
+			in.RateType = "standard"
+		}
+		key := in.RateType + "/" + fmt.Sprint(in.Percent)
+		if _, ok := merged[key]; !ok {
+			g := TaxGroup{RateType: in.RateType, Percent: in.Percent}
+			merged[key] = &g
+			order = append(order, key)
+		}
+		merged[key].Subtotal += in.Subtotal
+	}
+	groups = []TaxGroup{}
+	subtotal := 0
+	for _, want := range []string{"standard", "reduced"} {
+		for _, key := range order {
+			g := merged[key]
+			if g.RateType != want {
+				continue
+			}
+			g.TaxAmount, _ = CalcTaxTotal(g.Subtotal, g.Percent, enabled, excluded)
+			groups = append(groups, *g)
+			taxAmount += g.TaxAmount
+			subtotal += g.Subtotal
+		}
+	}
+	total = subtotal
+	if excluded {
+		total += taxAmount
+	}
+	return groups, taxAmount, total
+}
+
+// EnsureTaxRateColumns menambah kolom dua tarif pajak (migrasi 009)
+// ke database lama. Default aman: menu standar, produk toko ringan,
+// rincian lama kosong (dibaca sebagai satu tarif lama).
+func EnsureTaxRateColumns(conn *sql.DB) error {
+	cols := []struct{ table, column, alter string }{
+		{"menu_items", "tax_rate_type", "ALTER TABLE menu_items ADD COLUMN tax_rate_type TEXT NOT NULL DEFAULT 'standard'"},
+		{"shop_products", "tax_rate_type", "ALTER TABLE shop_products ADD COLUMN tax_rate_type TEXT NOT NULL DEFAULT 'reduced'"},
+		{"order_items", "tax_rate_type", "ALTER TABLE order_items ADD COLUMN tax_rate_type TEXT NOT NULL DEFAULT 'standard'"},
+		{"order_items", "tax_percent_snapshot", "ALTER TABLE order_items ADD COLUMN tax_percent_snapshot INTEGER NOT NULL DEFAULT 0"},
+		{"shop_sale_items", "tax_rate_type", "ALTER TABLE shop_sale_items ADD COLUMN tax_rate_type TEXT NOT NULL DEFAULT 'reduced'"},
+		{"shop_sale_items", "tax_percent_snapshot", "ALTER TABLE shop_sale_items ADD COLUMN tax_percent_snapshot INTEGER NOT NULL DEFAULT 0"},
+		{"tabehodai_items", "tax_rate_type", "ALTER TABLE tabehodai_items ADD COLUMN tax_rate_type TEXT NOT NULL DEFAULT 'reduced'"},
+		{"tabehodai_items", "tax_percent_snapshot", "ALTER TABLE tabehodai_items ADD COLUMN tax_percent_snapshot INTEGER NOT NULL DEFAULT 0"},
+		{"orders", "tax_breakdown_json", "ALTER TABLE orders ADD COLUMN tax_breakdown_json TEXT NOT NULL DEFAULT '[]'"},
+		{"orders", "tax_included", "ALTER TABLE orders ADD COLUMN tax_included INTEGER NOT NULL DEFAULT 0"},
+		{"payments", "tax_breakdown_json", "ALTER TABLE payments ADD COLUMN tax_breakdown_json TEXT NOT NULL DEFAULT '[]'"},
+		{"payments", "tax_included", "ALTER TABLE payments ADD COLUMN tax_included INTEGER NOT NULL DEFAULT 0"},
+		{"shop_sales", "tax_breakdown_json", "ALTER TABLE shop_sales ADD COLUMN tax_breakdown_json TEXT NOT NULL DEFAULT '[]'"},
+		{"shop_sales", "tax_included", "ALTER TABLE shop_sales ADD COLUMN tax_included INTEGER NOT NULL DEFAULT 0"},
+		{"tabehodai_sales", "subtotal", "ALTER TABLE tabehodai_sales ADD COLUMN subtotal INTEGER NOT NULL DEFAULT 0"},
+		{"tabehodai_sales", "extras_subtotal", "ALTER TABLE tabehodai_sales ADD COLUMN extras_subtotal INTEGER NOT NULL DEFAULT 0"},
+		{"tabehodai_sales", "tax_amount", "ALTER TABLE tabehodai_sales ADD COLUMN tax_amount INTEGER NOT NULL DEFAULT 0"},
+		{"tabehodai_sales", "tax_percent", "ALTER TABLE tabehodai_sales ADD COLUMN tax_percent INTEGER NOT NULL DEFAULT 0"},
+		{"tabehodai_sales", "tax_enabled", "ALTER TABLE tabehodai_sales ADD COLUMN tax_enabled INTEGER NOT NULL DEFAULT 0"},
+		{"tabehodai_sales", "tax_included", "ALTER TABLE tabehodai_sales ADD COLUMN tax_included INTEGER NOT NULL DEFAULT 0"},
+		{"tabehodai_sales", "tax_breakdown_json", "ALTER TABLE tabehodai_sales ADD COLUMN tax_breakdown_json TEXT NOT NULL DEFAULT '[]'"},
+	}
+	for _, c := range cols {
+		if err := ensureColumn(conn, c.table, c.column, c.alter); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // EnsureIdempotencyColumns menambah kolom kunci anti-dobel ke penjualan
