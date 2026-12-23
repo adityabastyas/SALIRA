@@ -50,15 +50,12 @@ import './CashierPage.css'
 // - Buka tagihan lewat kode struk (scan barcode = ketik kode + Enter)
 //   atau lewat nomor meja kalau kertasnya hilang.
 // - Tax hanya dari pengaturan Admin; kasir tidak mengubah per tagihan.
-// - Pesanan manual hanya untuk role kasir (backend menolak admin
-//   dengan 403). Kalau yang login admin, bagian manual dinonaktifkan
-//   dengan penjelasan; tagihan, bayar, dan history tetap bisa dibuka.
+// - Pesanan manual bisa dibuat akun kasir dan admin.
 // - Setelah lunas, meja kembali kosong dan history tetap tersimpan.
 // - Printer & laci diatur lewat pengaturan backend (saklar utama, mode
 //   gabung/pisah, printer kasir HS-KH80UL, laci). Saklarnya boleh diubah
-//   admin dan kasir dari halaman ini maupun Admin. Tahap ini baru
-//   pengaturan: cetak fisik ke printer USB di tablet diuji di tahap
-//   hardware berikutnya, jadi belum ada cetak/buka laci beneran di sini.
+//   admin dan kasir dari halaman ini maupun Admin. Cetak struk dan
+//   buka laci jalan lewat bridge di tablet kasir.
 
 function statusLabel(status) {
   if (status === 'baru') return 'Baru Masuk'
@@ -160,6 +157,8 @@ export default function CashierPage() {
 
   const [tab, setTab] = useState('bills')
   const [maintenancePopup, setMaintenancePopup] = useState(null)
+  const [maintenanceError, setMaintenanceError] = useState('')
+  const [printerOpen, setPrinterOpen] = useState(false)
   const [printerConfirm, setPrinterConfirm] = useState(false)
   const [hodaiPeople, setHodaiPeople] = useState(1)
   const [hodaiPrice, setHodaiPrice] = useState('')
@@ -825,7 +824,7 @@ export default function CashierPage() {
     setAuth(null)
     setUsername(''); setPassword('')
     setTab('bills')
-    setMaintenancePopup(null)
+    setMaintenancePopup(null); setMaintenanceError(''); setPrinterOpen(false)
     // Toko + Produk Baru
     setShopCart({}); setShopPaidText(''); setShopCategory('all'); setShopSearch('')
     setShopMessage(''); setShopError(''); setSaleConfirm(null)
@@ -1064,9 +1063,7 @@ export default function CashierPage() {
           <section className="cashier-login-card">
             <h1>Login Kasir</h1>
             <p className="cashier-muted">
-              Kasir memakai akun staf dari backend. Pesanan manual hanya bisa
-              dibuat akun kasir; akun admin tetap bisa membuka tagihan,
-              membayar, dan melihat history.
+              Masuk dengan akun kasir atau admin.
             </p>
             <form onSubmit={handleLoginSubmit}>
               <label className="cashier-field">
@@ -1151,7 +1148,7 @@ export default function CashierPage() {
                     await setMaintenanceMode(maintenancePopup)
                     setSettings((prev) => ({ ...prev, maintenance_mode: maintenancePopup }))
                     setMaintenancePopup(null)
-                  } catch (err) { alert(err.message) }
+                  } catch (err) { setMaintenancePopup(null); setMaintenanceError(err.message) }
                 }} style={{ background: maintenancePopup ? '#fff' : '#8b1e24', color: maintenancePopup ? '#8b1e24' : '#fff', border: 'none', borderRadius: 999, padding: '10px 28px', fontWeight: 800, cursor: 'pointer' }}>{maintenancePopup ? 'Ya, Nyalakan' : 'Ya, Matikan'}</button>
               </div>
             </div>
@@ -1212,8 +1209,23 @@ export default function CashierPage() {
           </p>
         )}
 
-        <section className="cashier-card" aria-label="Printer dan laci">
-          <h2>Printer &amp; Laci</h2>
+        <section className="cashier-card" aria-label="Printer dan laci" style={{ padding: printerOpen ? undefined : '10px 16px' }}>
+          <button
+            type="button"
+            onClick={() => setPrinterOpen((v) => !v)}
+            aria-expanded={printerOpen}
+            style={{ background: 'none', border: 'none', padding: '6px 0', font: 'inherit', fontWeight: 700, cursor: 'pointer', color: 'inherit' }}
+          >
+            {printerStatus === 'bridge'
+              ? 'Printer siap'
+              : printerStatus === 'browser'
+                ? 'Printer lewat browser'
+                : printerStatus === 'off'
+                  ? 'Printer nonaktif'
+                  : 'Memeriksa printer…'}
+            {' · Pengaturan printer & laci '}{printerOpen ? '▴' : '▾'}
+          </button>
+          {printerOpen && (<>
           <p className="cashier-muted cashier-small">
             Saklar utama untuk semuanya. Kalau OFF, pembayaran tetap jalan,
             hanya tidak ada cetak dan laci tidak terbuka. Pengaturan lengkap
@@ -1263,6 +1275,7 @@ export default function CashierPage() {
             </div>
           )}
           {printerMessage && <p className="cashier-muted cashier-small">{printerMessage}</p>}
+          </>)}
         </section>
 
         {loadError && (
@@ -1358,7 +1371,7 @@ export default function CashierPage() {
                   dibayar {formatYen(lastPayment.amount_paid)}, kembalian{' '}
                   {formatYen(lastPayment.change)}. Meja sudah kosong.{' '}
                   {settings?.printer_enabled
-                    ? 'Printer & laci aktif — cetak fisik diuji di tahap hardware berikutnya, jadi struk belum tercetak otomatis di sini.'
+                    ? 'Struk tercetak otomatis.'
                     : 'Printer & laci nonaktif — tidak ada cetak dan laci tidak terbuka.'}
                 </p>
               )}
@@ -1499,9 +1512,9 @@ export default function CashierPage() {
                   </button>
                   <p className="cashier-muted cashier-small">
                     Pembayaran ini melunasi semua pesanan di meja ini
-                    sekaligus. {settings?.printer_enabled
-                      ? 'Printer & laci aktif, tapi cetak fisik diuji di tahap hardware berikutnya.'
-                      : 'Printer & laci sedang nonaktif, jadi tidak ada cetak dan laci tidak terbuka.'}
+                    sekaligus.{settings?.printer_enabled
+                      ? ''
+                      : ' Printer & laci nonaktif: tidak ada cetak, laci tidak terbuka.'}
                   </p>
                 </>
               )}
@@ -1822,8 +1835,7 @@ export default function CashierPage() {
           <section className="cashier-card" aria-label="Supermarket kecil">
             <h2>Toko — Supermarket Kecil</h2>
             <p className="cashier-muted cashier-small">
-              Ketuk produk yang sudah diambil pelanggan. Harga contoh sampai
-              admin menggantinya di Admin, Produk Toko.
+              Ketuk produk yang sudah diambil pelanggan.
             </p>
             <div className="cashier-row-actions">
               <button type="button" className={shopCategory === 'all' ? 'cashier-tab cashier-tab--active' : 'cashier-tab'} onClick={() => setShopCategory('all')}>Semua</button>
@@ -2156,6 +2168,14 @@ export default function CashierPage() {
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={!!maintenanceError}
+        title="Mode Perbaikan gagal diubah"
+        message={maintenanceError}
+        confirmLabel="OK"
+        onConfirm={() => setMaintenanceError('')}
+        onCancel={() => setMaintenanceError('')}
+      />
       <ConfirmDialog
         open={unlockConfirm && !!selectedBill}
         title="Buka kunci meja?"

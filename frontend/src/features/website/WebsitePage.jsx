@@ -5,9 +5,9 @@ import './WebsitePage.css'
 // Halaman utama website Salira (rute "/").
 // Bahasa Indonesia (bawaan) dan Jepang, tombol ID/日本語 di kanan atas,
 // pilihan bahasa disimpan di localStorage "salira:website:lang".
-// Tombol "Pesan di Meja" menuju /order (halaman scan QR meja):
-// pelanggan tidak memilih/mengubah nomor meja dari website, meja
-// ditentukan QR di meja masing-masing. Rute staf tidak ditampilkan
+// Tombol "Scan QR di Meja untuk Pesan" menuju bagian Cara Pesan /
+// Kunjungi Kami, bukan /order tanpa QR: pelanggan tidak memilih/
+// mengubah nomor meja dari website, meja ditentukan QR di meja. Rute staf tidak ditampilkan
 // di navigasi utama; hanya tautan kecil "Login Staf" di footer.
 //
 // Jam buka, alamat, dan telepon sudah data asli; foto, menu, dan harga
@@ -26,7 +26,7 @@ const text = {
     heroTitle: 'Rasa Indonesia, disajikan dengan hangat di Jepang.',
     heroBody:
       'Masakan rumahan Indonesia dengan rempah pilihan: rendang yang dimasak perlahan, sate bakar, sambal segar, dan nasi hangat di setiap piring.',
-    heroOrder: 'Pesan di Meja',
+    heroOrder: 'Scan QR di Meja untuk Pesan',
     heroMenu: 'Lihat Menu Andalan',
     sampleNote: 'Foto, menu, dan harga di halaman ini masih contoh.',
     storyKicker: 'Cerita Kami',
@@ -54,7 +54,7 @@ const text = {
         body: 'Setelah makan, bayar tunai di kasir. Tagihan Anda sudah tercatat rapi.',
       },
     ],
-    orderCta: 'Pesan di Meja',
+    orderCta: 'Scan QR di Meja untuk Pesan',
     visitKicker: 'Kunjungi Kami',
     visitTitle: 'Jam buka dan alamat.',
     hoursLabel: 'Jam Buka',
@@ -74,7 +74,7 @@ const text = {
     heroTitle: 'インドネシアの味を、日本で温かく。',
     heroBody:
       'じっくり煮込んだレンダン、炭火焼きのサテ、作りたてのサンバル、温かいご飯。家庭的なインドネシア料理をお届けします。',
-    heroOrder: 'テーブルで注文',
+    heroOrder: 'テーブルのQRを読み取って注文',
     heroMenu: 'おすすめを見る',
     sampleNote: 'このページの写真、メニュー、価格はサンプルです。',
     storyKicker: '私たちについて',
@@ -102,7 +102,7 @@ const text = {
         body: 'お食事のあと、レジで現金でお支払いください。お会計は記録されています。',
       },
     ],
-    orderCta: 'テーブルで注文',
+    orderCta: 'テーブルのQRを読み取って注文',
     visitKicker: 'アクセス',
     visitTitle: '営業時間と住所。',
     hoursLabel: '営業時間',
@@ -179,7 +179,7 @@ export default function WebsitePage() {
               <h1>{t.heroTitle}</h1>
               <p className="website-hero-body">{t.heroBody}</p>
               <div className="website-hero-actions">
-                <a className="website-btn website-btn--gold" href="/order">
+                <a className="website-btn website-btn--gold" href="#cara-pesan">
                   {t.heroOrder}
                 </a>
                 <a className="website-btn website-btn--ghost" href="#menu">
@@ -256,7 +256,7 @@ export default function WebsitePage() {
                 </li>
               ))}
             </ol>
-            <a className="website-btn website-btn--primary" href="/order">
+            <a className="website-btn website-btn--primary" href="#kunjungi">
               {t.orderCta}
             </a>
           </div>

@@ -118,6 +118,7 @@ export default function AdminPage() {
   const [menu, setMenu] = useState([])
   const [settings, setSettings] = useState(null)
   const [maintenancePopup, setMaintenancePopup] = useState(null)
+  const [maintenanceError, setMaintenanceError] = useState('')
   const [users, setUsers] = useState([])
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState('')
@@ -294,7 +295,7 @@ export default function AdminPage() {
     setPassword('')
     setTab('meja')
     setNotice(''); setActionError(''); setLoadError(''); setConfirmDialog(null)
-    setMaintenancePopup(null)
+    setMaintenancePopup(null); setMaintenanceError('')
     // Form meja/menu/toko
     setTableNumber(''); setTableName(''); setEditingTableId(null); setEditingTableName('')
     setMenuSearch(''); setMenuCategory('all'); setMenuForm(null); setMenuFormError('')
@@ -1009,7 +1010,7 @@ export default function AdminPage() {
         ticket_print_mode: printerForm.ticket_print_mode,
       })
       setSettings((prev) => ({ ...(prev || {}), ...saved }))
-      setNotice('Pengaturan printer & laci disimpan. Ini pengaturan saja: cetak fisik ke printer USB diuji di tahap hardware berikutnya.')
+      setNotice('Pengaturan printer & laci disimpan.')
     } catch (err) {
       showError(err)
     } finally {
@@ -1288,7 +1289,7 @@ export default function AdminPage() {
                     await setMaintenanceMode(maintenancePopup)
                     setSettings((prev) => ({ ...prev, maintenance_mode: maintenancePopup }))
                     setMaintenancePopup(null)
-                  } catch (err) { alert(err.message) }
+                  } catch (err) { setMaintenancePopup(null); setMaintenanceError(err.message) }
                 }} style={{ background: maintenancePopup ? '#fff' : '#8b1e24', color: maintenancePopup ? '#8b1e24' : '#fff', border: 'none', borderRadius: 999, padding: '10px 28px', fontWeight: 800, cursor: 'pointer' }}>{maintenancePopup ? 'Ya, Nyalakan' : 'Ya, Matikan'}</button>
               </div>
             </div>
@@ -1770,9 +1771,8 @@ export default function AdminPage() {
             <p className="admin-muted">
               Saklar utama mematikan printer dan laci sekaligus; pesanan dan
               pembayaran tetap jalan, hanya tidak ada cetak dan laci tidak
-              terbuka. Pengaturan ini boleh diubah admin dan kasir. Ini
-              pengaturan saja: cetak fisik ke printer USB di tablet diuji di
-              tahap hardware berikutnya. Printer kasir yang ada: HS-KH80UL,
+              terbuka. Pengaturan ini boleh diubah admin dan kasir.
+              Printer kasir yang ada: HS-KH80UL,
               80mm, ESC/POS, USB, di atas laci uang, tersambung ke tablet
               kasir lewat hub USB.
             </p>
@@ -2258,6 +2258,14 @@ export default function AdminPage() {
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={!!maintenanceError}
+        title="Mode Perbaikan gagal diubah"
+        message={maintenanceError}
+        confirmLabel="OK"
+        onConfirm={() => setMaintenanceError('')}
+        onCancel={() => setMaintenanceError('')}
+      />
       <ConfirmDialog
         open={!!confirmDialog}
         title={confirmDialog?.title || ''}

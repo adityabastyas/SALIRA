@@ -603,9 +603,7 @@ export default function CustomerPage() {
       )}
       {paidCount > 0 && (
         <p className="alert alert--success" role="status">
-          {paidCount} pesanan sudah dibayar di kasir dan tidak dihitung lagi
-          di total di bawah. Tekan Selesai &amp; Bayar di Kasir kalau sudah
-          selesai memesan, untuk menghapus riwayat di HP ini.
+          {paidCount} pesanan sudah dibayar di kasir.
         </p>
       )}
       {lastSuccess &&
@@ -624,8 +622,7 @@ export default function CustomerPage() {
       )}
       {placedOrders.length === 0 ? (
         <p className="muted">
-          Belum ada pesanan dari HP ini. Setelah checkout, kode tagihan dan
-          totalnya tampil di sini.
+          Belum ada pesanan. Setelah checkout, tagihan tampil di sini.
         </p>
       ) : (
         <>
@@ -683,14 +680,12 @@ export default function CustomerPage() {
             ))}
           </ul>
           <p className="bill-total">
-            Total pesanan dari HP ini yang belum dibayar{' '}
+            Total belum dibayar{' '}
             <strong>{formatYen(billTotals.total)}</strong>
           </p>
           <p className="muted small">
             Subtotal {formatYen(billTotals.subtotal)} · Pajak konsumsi {formatYen(billTotals.tax)}.
-            Ini hanya pesanan dari HP ini, bukan total semeja: kalau teman
-            semeja pesan dari HP lain, pesanannya tidak tampil di sini.
-            Pembayaran di kasir melunasi semua pesanan di meja ini sekaligus.
+            Hanya pesanan dari HP ini.
           </p>
           <button
             type="button"
@@ -699,10 +694,6 @@ export default function CustomerPage() {
           >
             Selesai &amp; Bayar di Kasir
           </button>
-          <p className="muted small">
-            Menandakan sudah cukup memesan. Riwayat di HP ini saja yang
-            dihapus; tagihan di kasir tetap tersimpan.
-          </p>
         </>
       )}
     </>
@@ -779,13 +770,12 @@ export default function CustomerPage() {
         </div>
       </header>
 
-      {maintenance && (
-        <div style={{ position: 'fixed', left: 12, right: 12, bottom: 12, zIndex: 25, background: '#8b1e24', color: '#fff', textAlign: 'center', padding: '14px 16px', borderRadius: 16, boxShadow: '0 10px 30px rgba(0,0,0,.35)' }} role="status">
-          <strong style={{ fontSize: 22 }}>準備中です</strong>
-          <div style={{ fontSize: 13 }}>Aplikasi masih dalam perbaikan. Menu dan harga masih contoh, belum bisa memesan.</div>
-        </div>
-      )}
       <main className="customer-main">
+        {maintenance && (
+          <p className="maintenance-banner" role="status">
+            <strong>準備中です</strong> · Belum bisa memesan
+          </p>
+        )}
         <ol className="steps">
           <li>Scan QR di meja</li>
           <li>Pilih menu</li>
@@ -940,7 +930,7 @@ export default function CustomerPage() {
               </section>
 
               <section className="card">
-                <h2>Tagihan dari HP ini — Meja {table.number}</h2>
+                <h2>Tagihan — Meja {table.number}</h2>
                 {billBody}
               </section>
             </aside>
@@ -995,7 +985,7 @@ export default function CustomerPage() {
                 className={sheetTab === 'bill' ? 'sheet-tab sheet-tab--active' : 'sheet-tab'}
                 onClick={() => setSheetTab('bill')}
               >
-                Tagihan HP ini · {formatYen(billTotals.total)}
+                Tagihan · {formatYen(billTotals.total)}
               </button>
             </div>
             {sheetTab === 'cart' ? (

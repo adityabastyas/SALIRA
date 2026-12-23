@@ -87,6 +87,16 @@
   white-space: nowrap;
 }
 
+.maintenance-banner {
+  background: #8b1e24;
+  color: #fff;
+  text-align: center;
+  padding: 10px 16px;
+  border-radius: 999px;
+  margin: 14px 0;
+  font-size: 15px;
+}
+
 .steps {
   list-style: none;
   display: flex;
