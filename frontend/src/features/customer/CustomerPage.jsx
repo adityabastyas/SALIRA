@@ -683,12 +683,14 @@ export default function CustomerPage() {
             ))}
           </ul>
           <p className="bill-total">
-            Total yang belum dibayar <strong>{formatYen(billTotals.total)}</strong>
+            Total pesanan dari HP ini yang belum dibayar{' '}
+            <strong>{formatYen(billTotals.total)}</strong>
           </p>
           <p className="muted small">
             Subtotal {formatYen(billTotals.subtotal)} · Pajak konsumsi {formatYen(billTotals.tax)}.
-            Meja ini bisa pesan lagi berkali-kali; pembayaran melunasi semua
-            pesanan di meja ini sekaligus di kasir.
+            Ini hanya pesanan dari HP ini, bukan total semeja: kalau teman
+            semeja pesan dari HP lain, pesanannya tidak tampil di sini.
+            Pembayaran di kasir melunasi semua pesanan di meja ini sekaligus.
           </p>
           <button
             type="button"
@@ -938,7 +940,7 @@ export default function CustomerPage() {
               </section>
 
               <section className="card">
-                <h2>Tagihan Meja {table.number}</h2>
+                <h2>Tagihan dari HP ini — Meja {table.number}</h2>
                 {billBody}
               </section>
             </aside>
@@ -993,7 +995,7 @@ export default function CustomerPage() {
                 className={sheetTab === 'bill' ? 'sheet-tab sheet-tab--active' : 'sheet-tab'}
                 onClick={() => setSheetTab('bill')}
               >
-                Tagihan · {formatYen(billTotals.total)}
+                Tagihan HP ini · {formatYen(billTotals.total)}
               </button>
             </div>
             {sheetTab === 'cart' ? (
@@ -1080,6 +1082,7 @@ export default function CustomerPage() {
                 type="text"
                 placeholder="Contoh: tidak pakai bawang"
                 value={modalNote}
+                maxLength={200}
                 onChange={(e) => setModalNote(e.target.value)}
               />
             </label>

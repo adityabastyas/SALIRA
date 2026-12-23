@@ -1,10 +1,11 @@
 // ============================================================
-// DATA WEBSITE SALIRA — SEMUA MASIH CONTOH (SAMPLE)
+// DATA WEBSITE SALIRA — CAMPURAN DATA ASLI DAN CONTOH
 // ------------------------------------------------------------
-// Foto/ilustrasi, menu, harga, jam buka, alamat, dan nomor telepon
-// di bawah ini BUKAN data asli Salira. Ini contoh tampilan yang
-// disetujui Aditya pada 2026-12-15, menunggu data asli dari pemilik
-// restoran (menu + harga yen, jam buka, alamat, telepon, logo).
+// Jam buka, alamat, dan nomor telepon di bawah ini DATA ASLI
+// (jam buka dari Aditya 2026-12-23: 11:00-21:00, Senin dan Selasa
+// libur; alamat/telepon dari Aditya 2026-12-20). Foto/ilustrasi,
+// menu, dan harga masih CONTOH, menunggu data asli dari pemilik
+// restoran (menu + harga yen, logo).
 //
 // Cara mengganti nanti: ubah isi file ini saja. Komponen
 // WebsitePage.jsx membaca semuanya dari sini, jadi tidak perlu
@@ -69,16 +70,17 @@ export const websiteSample = {
     },
   ],
 
-  // CONTOH: jam buka, alamat, telepon. Ganti dengan data asli pemilik.
+  // DATA ASLI: jam buka dari Aditya 2026-12-23 (11:00-21:00,
+  // Senin dan Selasa libur), alamat/telepon dari Aditya 2026-12-20.
   visit: {
     hours: [
       {
-        days: { id: 'Senin – Jumat', ja: '月曜 – 金曜' },
-        time: '11:00 – 15:00 / 17:00 – 22:00',
+        days: { id: 'Rabu – Minggu', ja: '水曜 – 日曜' },
+        time: { id: '11:00 – 21:00', ja: '11:00 – 21:00' },
       },
       {
-        days: { id: 'Sabtu – Minggu', ja: '土曜 – 日曜' },
-        time: '11:00 – 22:00',
+        days: { id: 'Senin – Selasa', ja: '月曜・火曜' },
+        time: { id: 'Libur', ja: '定休日' },
       },
     ],
     address: {

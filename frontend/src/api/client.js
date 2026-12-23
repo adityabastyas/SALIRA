@@ -51,10 +51,11 @@ async function request(path, options = {}) {
   return data
 }
 
-// Daftar meja. Default hanya meja aktif. all=true menampilkan juga meja
-// yang dinonaktifkan (untuk Admin, supaya bisa diaktifkan lagi).
+// Daftar meja. Default hanya meja aktif (publik). all=true menampilkan
+// juga meja yang dinonaktifkan dan hanya untuk staf yang login
+// (backend menolak ?all=1 tanpa token), jadi memakai staffRequest.
 export function getTables(all = false) {
-  return request(all ? '/api/tables?all=1' : '/api/tables')
+  return all ? staffRequest('/api/tables?all=1') : request('/api/tables')
 }
 export function getAdminTables() {
   return staffRequest('/api/admin/tables')

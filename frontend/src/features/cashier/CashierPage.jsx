@@ -2121,6 +2121,7 @@ export default function CashierPage() {
                 type="text"
                 placeholder="Contoh: tidak pakai bawang"
                 value={modalNote}
+                maxLength={200}
                 onChange={(e) => setModalNote(e.target.value)}
               />
             </label>

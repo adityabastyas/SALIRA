@@ -10,8 +10,8 @@ import './WebsitePage.css'
 // ditentukan QR di meja masing-masing. Rute staf tidak ditampilkan
 // di navigasi utama; hanya tautan kecil "Login Staf" di footer.
 //
-// Semua data (foto, menu, harga, jam, alamat, telepon) masih CONTOH dan
-// tinggal di websiteContent.js supaya mudah diganti data asli.
+// Jam buka, alamat, dan telepon sudah data asli; foto, menu, dan harga
+// masih CONTOH. Semua tinggal di websiteContent.js supaya mudah diganti.
 
 const LANG_KEY = 'salira:website:lang'
 
@@ -28,7 +28,7 @@ const text = {
       'Masakan rumahan Indonesia dengan rempah pilihan: rendang yang dimasak perlahan, sate bakar, sambal segar, dan nasi hangat di setiap piring.',
     heroOrder: 'Pesan di Meja',
     heroMenu: 'Lihat Menu Andalan',
-    sampleNote: 'Foto, menu, harga, jam buka, dan alamat di halaman ini masih contoh.',
+    sampleNote: 'Foto, menu, dan harga di halaman ini masih contoh.',
     storyKicker: 'Cerita Kami',
     storyTitle: 'Dari dapur Indonesia, untuk meja Anda.',
     storyBody1:
@@ -76,7 +76,7 @@ const text = {
       'じっくり煮込んだレンダン、炭火焼きのサテ、作りたてのサンバル、温かいご飯。家庭的なインドネシア料理をお届けします。',
     heroOrder: 'テーブルで注文',
     heroMenu: 'おすすめを見る',
-    sampleNote: 'このページの写真、メニュー、価格、営業時間、住所はサンプルです。',
+    sampleNote: 'このページの写真、メニュー、価格はサンプルです。',
     storyKicker: '私たちについて',
     storyTitle: 'インドネシアの台所から、あなたのテーブルへ。',
     storyBody1:
@@ -270,9 +270,9 @@ export default function WebsitePage() {
               <div>
                 <h3>{t.hoursLabel}</h3>
                 {websiteSample.visit.hours.map((row) => (
-                  <p className="website-visit-row" key={row.time}>
+                  <p className="website-visit-row" key={row.days.id}>
                     <span>{row.days[lang]}</span>
-                    <strong>{row.time}</strong>
+                    <strong>{row.time[lang]}</strong>
                   </p>
                 ))}
               </div>
