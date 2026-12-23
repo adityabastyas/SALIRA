@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"salira-backend/internal/db"
 )
@@ -102,6 +105,14 @@ func (s *Server) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "aplikasi masih dalam perbaikan, belum bisa memesan")
 		return
 	}
+	// Rem spam: checkout publik dibatasi per meja dan per meja+IP.
+	// Retry dengan kunci anti-dobel yang sama TIDAK dihitung (itu
+	// pesanan yang sama, bukan pesanan baru), jadi jaringan putus
+	// lalu coba lagi tidak pernah kena rem.
+	if !s.isDuplicateOrder(body) && !s.allowPublicOrder(body.TableID, clientIP(r)) {
+		writeError(w, http.StatusTooManyRequests, "terlalu banyak pesanan dalam waktu singkat, tunggu sebentar lalu coba lagi")
+		return
+	}
 	order, duplicate, err := s.createOrder(body, "customer", true)
 	if err != nil {
 		status, msg := orderErr(err)
@@ -112,6 +123,73 @@ func (s *Server) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		s.Broker.Publish("order_created", order)
 	}
 	writeJSON(w, http.StatusCreated, order)
+}
+
+// Batas rem pesanan publik: dalam 5 menit, satu meja maks 40
+// checkout dan satu meja+IP maks 20 checkout. Rombongan besar yang
+// pesan berkali-kali dari banyak HP (sering satu IP WiFi yang sama)
+// masih jauh di bawah batas ini; spam satu QR sah berhenti di sini
+// dan tidak membanjiri dapur/kasir tanpa batas.
+const (
+	publicOrderWindow     = 5 * time.Minute
+	publicOrderPerTable   = 40
+	publicOrderPerTableIP = 20
+)
+
+// isDuplicateOrder: kunci anti-dobel ini sudah tercatat (payload sama
+// atau beda — dua-duanya ditangani createOrder, bukan pesanan baru).
+func (s *Server) isDuplicateOrder(body createOrderInput) bool {
+	if body.IdemKey == "" {
+		return false
+	}
+	_, dup, err := s.existingOrderByKey(body.IdemKey, orderPayloadHash(body, "customer", true))
+	return dup || err != nil
+}
+
+// allowPublicOrder mencatat satu percobaan checkout publik dan
+// mengembalikan false kalau batas meja atau meja+IP terlampaui.
+func (s *Server) allowPublicOrder(tableID int64, ip string) bool {
+	now := time.Now()
+	cutoff := now.Add(-publicOrderWindow)
+	s.orderMu.Lock()
+	defer s.orderMu.Unlock()
+	if s.orderTimes == nil {
+		s.orderTimes = map[string][]time.Time{}
+	}
+	// Bersihkan kunci lama sesekali supaya map tidak tumbuh terus.
+	if len(s.orderTimes) > 1000 {
+		for k, times := range s.orderTimes {
+			kept := times[:0]
+			for _, at := range times {
+				if at.After(cutoff) {
+					kept = append(kept, at)
+				}
+			}
+			if len(kept) == 0 {
+				delete(s.orderTimes, k)
+			} else {
+				s.orderTimes[k] = kept
+			}
+		}
+	}
+	tableKey := "meja:" + strconv.FormatInt(tableID, 10)
+	ipKey := tableKey + "|ip:" + ip
+	prune := func(key string) []time.Time {
+		kept := s.orderTimes[key][:0]
+		for _, at := range s.orderTimes[key] {
+			if at.After(cutoff) {
+				kept = append(kept, at)
+			}
+		}
+		s.orderTimes[key] = kept
+		return kept
+	}
+	if len(prune(tableKey)) >= publicOrderPerTable || len(prune(ipKey)) >= publicOrderPerTableIP {
+		return false
+	}
+	s.orderTimes[tableKey] = append(s.orderTimes[tableKey], now)
+	s.orderTimes[ipKey] = append(s.orderTimes[ipKey], now)
+	return true
 }
 
 // POST /api/orders/manual — kasir. Body sama + send_to_kitchen.
@@ -170,6 +248,7 @@ func orderErr(err error) (int, string) {
 		strings.Contains(msg, "sudah selesai"),
 		strings.Contains(msg, "varian"),
 		strings.Contains(msg, "item kosong"), strings.Contains(msg, "qty"),
+		strings.Contains(msg, "catatan"),
 		strings.Contains(msg, "refresh halaman"):
 		return http.StatusBadRequest, msg
 	default:
@@ -232,6 +311,17 @@ func (s *Server) createOrder(body createOrderInput, source string, sendToKitchen
 	}
 	if len(body.Items) > 100 {
 		return nil, false, fmt.Errorf("qty item terlalu banyak dalam satu pesanan")
+	}
+	// Batas catatan: catatan raksasa tidak boleh lolos ke tiket
+	// dapur/struk. 200 karakter cukup untuk "tidak pakai bawang,
+	// pedas sedang, dipisah" dan sejenisnya.
+	if utf8.RuneCountInString(body.Note) > 200 {
+		return nil, false, fmt.Errorf("catatan pesanan terlalu panjang, maks 200 karakter")
+	}
+	for _, item := range body.Items {
+		if utf8.RuneCountInString(item.Note) > 200 {
+			return nil, false, fmt.Errorf("catatan item terlalu panjang, maks 200 karakter")
+		}
 	}
 
 	// Pajak hanya dari pengaturan Admin; override di request

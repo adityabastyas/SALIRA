@@ -37,6 +37,12 @@ type Server struct {
 	// mereset hitungan; cukup untuk memperlambat tebak password).
 	loginMu       sync.Mutex
 	loginFailures map[string][]time.Time
+
+	// Rem pesanan publik: checkout pelanggan per meja dan per
+	// meja+IP dalam jendela waktu (lihat orders.go). Di memori,
+	// restart server mereset hitungan.
+	orderMu    sync.Mutex
+	orderTimes map[string][]time.Time
 }
 
 // userKey adalah kunci context untuk user yang sudah login.
@@ -76,41 +82,64 @@ func decodeJSON(r *http.Request, v any) error {
 // Dipakai sebagai pembungkus handler: RequireAuth("admin", handler).
 func (s *Server) RequireAuth(roles []string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		claims, err := s.parseBearer(r)
-		if err != nil {
-			writeError(w, http.StatusUnauthorized, "login dulu: token tidak ada atau tidak valid")
+		user, status, msg := s.authenticate(r, roles)
+		if msg != "" {
+			writeError(w, status, msg)
 			return
 		}
-		// Pastikan user masih ada dan aktif di database, dan pakai
-		// role/username dari database, bukan dari token. Dengan begitu
-		// penonaktifan atau perubahan role oleh admin langsung berlaku,
-		// tanpa menunggu token 12 jam habis.
-		var dbUsername, dbRole string
-		var isActive int
-		err = s.DB.QueryRow("SELECT username, role, is_active FROM users WHERE id = ?", claims.UserID).Scan(&dbUsername, &dbRole, &isActive)
-		if err != nil {
-			writeError(w, http.StatusUnauthorized, "user tidak ditemukan, login ulang")
-			return
-		}
-		if isActive == 0 {
-			writeError(w, http.StatusUnauthorized, "akun sudah dinonaktifkan, login ulang")
-			return
-		}
-		if len(roles) > 0 {
-			ok := false
-			for _, role := range roles {
-				if dbRole == role {
-					ok = true
-				}
-			}
-			if !ok {
-				writeError(w, http.StatusForbidden, "role "+dbRole+" tidak boleh mengakses ini")
-				return
-			}
-		}
-		ctx := context.WithValue(r.Context(), userKey{}, AuthUser{ID: claims.UserID, Username: dbUsername, Role: dbRole})
+		ctx := context.WithValue(r.Context(), userKey{}, user)
 		next(w, r.WithContext(ctx))
 	}
+}
+
+// authenticate memeriksa token + user aktif + role, tanpa menulis
+// respons. Dipakai RequireAuth dan endpoint campuran publik/staf
+// (mis. ?all=1 pada menu/meja hanya untuk staf yang login).
+// msg kosong berarti lolos.
+func (s *Server) authenticate(r *http.Request, roles []string) (AuthUser, int, string) {
+	claims, err := s.parseBearer(r)
+	if err != nil {
+		return AuthUser{}, http.StatusUnauthorized, "login dulu: token tidak ada atau tidak valid"
+	}
+	// Pastikan user masih ada dan aktif di database, dan pakai
+	// role/username dari database, bukan dari token. Dengan begitu
+	// penonaktifan atau perubahan role oleh admin langsung berlaku,
+	// tanpa menunggu token habis.
+	var dbUsername, dbRole string
+	var isActive int
+	err = s.DB.QueryRow("SELECT username, role, is_active FROM users WHERE id = ?", claims.UserID).Scan(&dbUsername, &dbRole, &isActive)
+	if err != nil {
+		return AuthUser{}, http.StatusUnauthorized, "user tidak ditemukan, login ulang"
+	}
+	if isActive == 0 {
+		return AuthUser{}, http.StatusUnauthorized, "akun sudah dinonaktifkan, login ulang"
+	}
+	if len(roles) > 0 {
+		ok := false
+		for _, role := range roles {
+			if dbRole == role {
+				ok = true
+			}
+		}
+		if !ok {
+			return AuthUser{}, http.StatusForbidden, "role " + dbRole + " tidak boleh mengakses ini"
+		}
+	}
+	return AuthUser{ID: claims.UserID, Username: dbUsername, Role: dbRole}, http.StatusOK, ""
+}
+
+// requireStaffForAll: ?all=1 (data nonaktif) hanya untuk staf login.
+// Tanpa ?all=1 endpoint tetap publik untuk pelanggan. Mengembalikan
+// false kalau respons penolakan sudah ditulis.
+func (s *Server) requireStaffForAll(w http.ResponseWriter, r *http.Request) bool {
+	if r.URL.Query().Get("all") != "1" {
+		return true
+	}
+	if _, status, msg := s.authenticate(r, []string{"admin", "kasir"}); msg != "" {
+		writeError(w, status, msg)
+		return false
+	}
+	return true
 }
 
 // parseBearer mengambil token dari header Authorization: Bearer <token>,

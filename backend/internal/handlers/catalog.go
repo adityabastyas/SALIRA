@@ -57,10 +57,13 @@ type MenuItem struct {
 
 // --- Meja ---
 
-// GET /api/tables — publik (pelanggan perlu tahu meja mana yang ada).
-// Default hanya meja aktif. ?all=1 menampilkan juga meja nonaktif
-// (untuk Admin, supaya bisa diaktifkan lagi), seperti menu.
+// GET /api/tables — publik untuk meja aktif. ?all=1 menampilkan juga
+// meja nonaktif dan HANYA untuk staf yang login (Admin supaya bisa
+// mengaktifkan lagi); publik yang meminta ?all=1 ditolak 401.
 func (s *Server) ListTables(w http.ResponseWriter, r *http.Request) {
+	if !s.requireStaffForAll(w, r) {
+		return
+	}
 	query := `SELECT id, number, name, status, is_active, finished,
 		EXISTS(SELECT 1 FROM orders WHERE table_id = tables.id),
 		EXISTS(SELECT 1 FROM orders WHERE table_id = tables.id AND status IN ('baru','dimasak','siap')) FROM tables`
@@ -383,9 +386,13 @@ func (s *Server) ListCategories(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, cats)
 }
 
-// GET /api/menu?category_id=&q= — publik. Default hanya menu aktif.
-// ?all=1 menampilkan juga menu nonaktif (untuk admin).
+// GET /api/menu?category_id=&q= — publik untuk menu aktif (pelanggan).
+// ?all=1 menampilkan juga menu nonaktif dan HANYA untuk staf yang
+// login (Admin); publik yang meminta ?all=1 ditolak 401.
 func (s *Server) ListMenu(w http.ResponseWriter, r *http.Request) {
+	if !s.requireStaffForAll(w, r) {
+		return
+	}
 	q := r.URL.Query()
 	query := `SELECT m.id, m.category_id, c.name, m.name, m.description, m.price, m.image_url, m.stock, m.is_active, m.tax_rate_type
 		FROM menu_items m JOIN categories c ON c.id = m.category_id WHERE 1=1`
