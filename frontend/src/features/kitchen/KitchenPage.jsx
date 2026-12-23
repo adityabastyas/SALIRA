@@ -143,7 +143,7 @@ export default function KitchenPage() {
       setSettings(settingsData)
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
-        // Token habis (12 jam) atau tidak valid: kembali ke layar login.
+        // Token habis atau tidak valid: kembali ke layar login.
         clearStaffAuth()
         setAuth(null)
         setLoginError('Sesi habis atau token tidak valid. Login lagi.')
@@ -317,8 +317,7 @@ export default function KitchenPage() {
             <h1>Login Dapur</h1>
             <p className="muted">
               Layar dapur memakai akun staf dari backend (admin atau kasir).
-              Sesi berlaku 12 jam di layar ini; keluar dengan tombol Keluar
-              kalau layar dipakai bergantian.
+              Keluar dengan tombol Keluar kalau layar dipakai bergantian.
             </p>
             <form onSubmit={handleLogin}>
               <label className="field">

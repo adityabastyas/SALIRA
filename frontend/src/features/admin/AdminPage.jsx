@@ -110,7 +110,7 @@ export default function AdminPage() {
   const [historyOpen, setHistoryOpen] = useState({})
   const [shopSearch, setShopSearch] = useState('')
   const [shopFilterCategory, setShopFilterCategory] = useState('all')
-  const [shopFilterStatus, setShopFilterStatus] = useState('all')
+  const [shopFilterStatus, setShopFilterStatus] = useState('aktif')
   const [shopFilterStock, setShopFilterStock] = useState('all')
   const [shopBusy, setShopBusy] = useState(false)
   const [tables, setTables] = useState([])
@@ -126,6 +126,10 @@ export default function AdminPage() {
   // Popup konfirmasi generik: {title, message, confirmLabel, danger, run}
   // run adalah fungsi yang jalan kalau admin menekan tombol konfirmasi.
   const [confirmDialog, setConfirmDialog] = useState(null)
+  // Tampilan bawaan bersih: data nonaktif disembunyikan, tetap di database.
+  const [showInactiveTables, setShowInactiveTables] = useState(false)
+  const [showInactiveMenu, setShowInactiveMenu] = useState(false)
+  const [showInactiveUsers, setShowInactiveUsers] = useState(false)
 
   async function runConfirm() {
     const cfg = confirmDialog
@@ -269,7 +273,7 @@ export default function AdminPage() {
   }, [auth, isAdmin, loadData])
 
   async function handleLogin(event) {
-    event.preventDefault()
+    event?.preventDefault()
     setLoggingIn(true)
     setLoginError('')
     try {
@@ -298,7 +302,8 @@ export default function AdminPage() {
     setShopForm({ id: null, category_id: '', name: '', price: '', stock: '-1', image_url: '', is_active: true, tax_rate_type: 'reduced' })
     setNewShopCategory(''); setCategoryPopup(null); setNewCategoryName('')
     setShopPopup(''); setShopPhotoKey((k) => k + 1)
-    setShopSearch(''); setShopFilterCategory('all'); setShopFilterStatus('all'); setShopFilterStock('all')
+    setShopSearch(''); setShopFilterCategory('all'); setShopFilterStatus('aktif'); setShopFilterStock('all')
+    setShowInactiveTables(false); setShowInactiveMenu(false); setShowInactiveUsers(false)
     // History + filter
     setHistory([]); setHistoryError(''); setHistoryOpen({})
     setHistoryMode('semua'); setHistoryDay(''); setHistoryMonth(''); setHistoryYear('')
@@ -382,8 +387,8 @@ export default function AdminPage() {
       setShopForm((prev) => prev.category_id || cats.length === 0 ? prev : { ...prev, category_id: String(cats[0].id) })
     } catch (err) { showError(err) }
   }
-  async function handleSaveShopProduct(event) {
-    event.preventDefault(); setShopBusy(true); setActionError(''); setNotice('')
+  async function handleSaveShopProduct(event, confirmed = false) {
+    event?.preventDefault(); setShopBusy(true); setActionError(''); setNotice('')
     try {
       const payload = {
         category_id: Number(shopForm.category_id),
@@ -397,6 +402,10 @@ export default function AdminPage() {
       if (!payload.category_id || !payload.name || !(payload.price >= 0)) {
         setActionError('Kategori, nama, dan harga produk toko wajib benar.'); return
       }
+    if (!confirmed) {
+      setConfirmDialog({ title: shopForm.id ? 'Simpan perubahan produk?' : 'Tambah produk toko?', message: `Produk "${payload.name}" disimpan${payload.is_active ? ' dan tampil di kasir' : ' sebagai nonaktif (tersembunyi dari tampilan)'}.`, confirmLabel: shopForm.id ? 'Ya, simpan' : 'Ya, tambah', run: () => handleSaveShopProduct(null, true) })
+      return
+    }
       if (shopForm.id) await updateShopProduct(shopForm.id, payload)
       else await createShopProduct(payload)
       setNotice('Produk toko disimpan.'); setShopPopup('Produk toko disimpan.')
@@ -579,11 +588,15 @@ export default function AdminPage() {
     })
   }
 
-  async function handleAddTable(event) {
-    event.preventDefault()
+  async function handleAddTable(event, confirmed = false) {
+    event?.preventDefault()
     const number = Number(tableNumber)
     if (!Number.isInteger(number) || number <= 0) {
       setActionError('Nomor meja harus angka lebih dari 0.')
+      return
+    }
+    if (!confirmed) {
+      setConfirmDialog({ title: 'Tambah meja?', message: `Meja ${number} ditambahkan dan QR-nya dibuat.`, confirmLabel: 'Ya, tambah', run: () => handleAddTable(null, true) })
       return
     }
     setSavingTable(true)
@@ -609,11 +622,15 @@ export default function AdminPage() {
     setActionError('')
   }
 
-  async function handleSaveTableName(event, table) {
-    event.preventDefault()
+  async function handleSaveTableName(event, table, confirmed = false) {
+    event?.preventDefault()
     const name = editingTableName.trim()
     if (!name) {
       setActionError('Nama meja tidak boleh kosong.')
+      return
+    }
+    if (!confirmed) {
+      setConfirmDialog({ title: 'Simpan nama meja?', message: `Nama meja diubah menjadi "${name}". Nomor dan QR tidak berubah.`, confirmLabel: 'Ya, simpan', run: () => handleSaveTableName(null, table, true) })
       return
     }
     setSavingTableEdit(true)
@@ -644,7 +661,12 @@ export default function AdminPage() {
       })
       return
     }
-    await doToggleTable(table, toActive)
+    setConfirmDialog({
+      title: `Aktifkan lagi ${table.name}?`,
+      message: 'Meja tampil lagi dan QR-nya bisa dipakai pelanggan.',
+      confirmLabel: 'Aktifkan lagi',
+      run: () => doToggleTable(table, toActive),
+    })
   }
 
   async function doToggleTable(table, toActive) {
@@ -785,8 +807,8 @@ export default function AdminPage() {
     }))
   }
 
-  async function handleSaveMenu(event) {
-    event.preventDefault()
+  async function handleSaveMenu(event, confirmed = false) {
+    event?.preventDefault()
     const price = parseAmount(menuForm.priceText)
     if (!menuForm.name.trim()) {
       setMenuFormError('Nama menu wajib diisi.')
@@ -825,6 +847,10 @@ export default function AdminPage() {
         return
       }
       variants.push({ name: variant.name.trim(), options })
+    }
+    if (!confirmed) {
+      setConfirmDialog({ title: menuForm.id ? 'Simpan perubahan menu?' : 'Tambah menu?', message: `Menu "${menuForm.name.trim()}" disimpan${menuForm.is_active ? ' dan tampil di pelanggan' : ' sebagai nonaktif (tersembunyi dari tampilan)'}.`, confirmLabel: menuForm.id ? 'Ya, simpan' : 'Ya, tambah', run: () => handleSaveMenu(null, true) })
+      return
     }
     // Foto: file baru di-upload dulu, baru path-nya disimpan di menu.
     // Kalau foto dihapus, image_url dikosongkan (kembali ke foto bawaan
@@ -893,6 +919,18 @@ export default function AdminPage() {
   }
 
   async function handleToggleMenuActive(item) {
+    setConfirmDialog({
+      title: item.is_active ? `Nonaktifkan menu ${item.name}?` : `Aktifkan lagi menu ${item.name}?`,
+      message: item.is_active
+        ? 'Menu disembunyikan dari tampilan dan pelanggan, data tetap di database.'
+        : 'Menu tampil lagi di Admin dan pelanggan.',
+      confirmLabel: item.is_active ? 'Nonaktifkan' : 'Aktifkan lagi',
+      danger: item.is_active,
+      run: () => doToggleMenuActive(item),
+    })
+  }
+
+  async function doToggleMenuActive(item) {
     setActionError('')
     try {
       await updateMenu(item.id, { is_active: !item.is_active })
@@ -903,13 +941,17 @@ export default function AdminPage() {
     }
   }
 
-  async function handleSaveSettings(event) {
-    event.preventDefault()
+  async function handleSaveSettings(event, confirmed = false) {
+    event?.preventDefault()
     const percent = Number(settingsForm.taxPercentText)
     const reducedPercent = Number(settingsForm.taxReducedPercentText)
     if (!Number.isInteger(percent) || percent < 0 || percent > 100 ||
         !Number.isInteger(reducedPercent) || reducedPercent < 0 || reducedPercent > 100) {
       setActionError('Pajak konsumsi harus angka 0 sampai 100.')
+      return
+    }
+    if (!confirmed) {
+      setConfirmDialog({ title: 'Simpan pengaturan?', message: 'Pengaturan routing, pajak, telepon, dan alamat langsung berlaku untuk pesanan baru.', confirmLabel: 'Ya, simpan', run: () => handleSaveSettings(null, true) })
       return
     }
     setSavingSettings(true)
@@ -934,14 +976,18 @@ export default function AdminPage() {
     }
   }
 
-  async function handleSavePrinterSettings(event) {
-    event.preventDefault()
+  async function handleSavePrinterSettings(event, confirmed = false) {
+    event?.preventDefault()
     if (printerForm.cashier_printer_enabled && !printerForm.cashier_printer_model.trim()) {
       setActionError('Model printer kasir wajib diisi kalau printer kasir diaktifkan.')
       return
     }
     if (printerForm.kitchen_printer_enabled && !printerForm.kitchen_printer_model.trim()) {
       setActionError('Model printer dapur wajib diisi kalau printer dapur diaktifkan.')
+      return
+    }
+    if (!confirmed) {
+      setConfirmDialog({ title: 'Simpan printer & laci?', message: 'Pengaturan printer dan laci langsung berlaku di kasir.', confirmLabel: 'Ya, simpan', run: () => handleSavePrinterSettings(null, true) })
       return
     }
     setSavingPrinter(true)
@@ -971,14 +1017,18 @@ export default function AdminPage() {
     }
   }
 
-  async function handleAddUser(event) {
-    event.preventDefault()
+  async function handleAddUser(event, confirmed = false) {
+    event?.preventDefault()
     if (newUsername.trim().length < 3) {
       setActionError('Username minimal 3 karakter.')
       return
     }
     if (newPassword.length < 6) {
       setActionError('Password minimal 6 karakter.')
+      return
+    }
+    if (!confirmed) {
+      setConfirmDialog({ title: 'Tambah user?', message: `User "${newUsername.trim()}" dengan role ${newRole} ditambahkan.`, confirmLabel: 'Ya, tambah', run: () => handleAddUser(null, true) })
       return
     }
     setSavingUser(true)
@@ -1000,9 +1050,13 @@ export default function AdminPage() {
     }
   }
 
-  async function handleSaveRole(user) {
+  async function handleSaveRole(user, confirmed = false) {
     const role = roleDrafts[user.id]
     if (!role || role === user.role) return
+    if (!confirmed) {
+      setConfirmDialog({ title: 'Simpan role?', message: `Role ${user.username} diubah dari ${user.role} menjadi ${role}.`, confirmLabel: 'Ya, simpan', run: () => handleSaveRole(user, true) })
+      return
+    }
     setActionError('')
     try {
       await updateUser(user.id, { role })
@@ -1035,6 +1089,15 @@ export default function AdminPage() {
       })
       return
     }
+    setConfirmDialog({
+      title: `Aktifkan lagi user ${user.username}?`,
+      message: 'User tampil lagi dan bisa login.',
+      confirmLabel: 'Aktifkan lagi',
+      run: () => doToggleUserActive(user, next),
+    })
+  }
+
+  async function doToggleUserActive(user, next) {
     setActionError('')
     try {
       await updateUser(user.id, { is_active: next })
@@ -1046,9 +1109,13 @@ export default function AdminPage() {
     }
   }
 
-  async function handleResetPassword(user) {
+  async function handleResetPassword(user, confirmed = false) {
     if (resetPassword.length < 6) {
       setActionError('Password baru minimal 6 karakter.')
+      return
+    }
+    if (!confirmed) {
+      setConfirmDialog({ title: 'Simpan password baru?', message: `Password ${user.username} diganti. Beri tahu password barunya secara langsung.`, confirmLabel: 'Ya, simpan', run: () => handleResetPassword(user, true) })
       return
     }
     setActionError('')
@@ -1062,14 +1129,18 @@ export default function AdminPage() {
     }
   }
 
-  async function handleChangeOwnPassword(event) {
-    event.preventDefault()
+  async function handleChangeOwnPassword(event, confirmed = false) {
+    event?.preventDefault()
     if (newOwnPassword.length < 6) {
       setActionError('Password baru minimal 6 karakter.')
       return
     }
     if (newOwnPassword !== confirmOwnPassword) {
       setActionError('Konfirmasi password baru tidak sama.')
+      return
+    }
+    if (!confirmed) {
+      setConfirmDialog({ title: 'Ganti password saya?', message: 'Login berikutnya memakai password baru.', confirmLabel: 'Ya, ganti', run: () => handleChangeOwnPassword(null, true) })
       return
     }
     setSavingOwnPassword(true)
@@ -1088,7 +1159,10 @@ export default function AdminPage() {
     }
   }
 
+  const visibleTables = tables.filter((t) => showInactiveTables || t.is_active)
+  const visibleUsers = users.filter((u) => showInactiveUsers || u.is_active)
   const visibleMenu = menu.filter((item) => {
+    if (!showInactiveMenu && !item.is_active) return false
     const matchesSearch =
       !menuSearch.trim() ||
       item.name.toLowerCase().includes(menuSearch.trim().toLowerCase()) ||
@@ -1117,7 +1191,6 @@ export default function AdminPage() {
             <h1>Login Admin</h1>
             <p className="admin-muted">
               Halaman Admin hanya untuk role admin. Akun kasir tidak bisa masuk.
-              Sesi berlaku 12 jam.
             </p>
             <form onSubmit={handleLogin}>
               <label className="admin-field">
@@ -1209,7 +1282,7 @@ export default function AdminPage() {
               <strong style={{ fontSize: 24 }}>{maintenancePopup ? 'Nyalakan Mode Perbaikan?' : 'Matikan Mode Perbaikan?'}</strong>
               <p>{maintenancePopup ? 'Pelanggan bisa melihat menu, tapi tidak bisa memesan. Menu dan harga masih contoh.' : 'Pelanggan sudah bisa memesan lagi seperti biasa.'}</p>
               <div style={{ display: 'flex', gap: 12, justifyContent: 'center' }}>
-                <button type="button" onClick={() => setMaintenancePopup(null)} style={{ background: 'transparent', color: maintenancePopup ? '#fff' : '#8b1e24', border: `2px solid ${maintenancePopup ? '#fff' : '#8b1e24'}`, borderRadius: 999, padding: '10px 28px', fontWeight: 800, cursor: 'pointer' }}>Batal</button>
+                <button type="button" autoFocus onClick={() => setMaintenancePopup(null)} style={{ background: 'transparent', color: maintenancePopup ? '#fff' : '#8b1e24', border: `2px solid ${maintenancePopup ? '#fff' : '#8b1e24'}`, borderRadius: 999, padding: '10px 28px', fontWeight: 800, cursor: 'pointer' }}>Batal</button>
                 <button type="button" onClick={async () => {
                   try {
                     await setMaintenanceMode(maintenancePopup)
@@ -1247,6 +1320,7 @@ export default function AdminPage() {
             <div style={{ background: '#fff', color: '#3d2314', borderRadius: 20, padding: 28, maxWidth: 380, textAlign: 'center', boxShadow: '0 20px 50px rgba(0,0,0,.35)' }}>
               <strong style={{ fontSize: 22 }}>{shopPopup}</strong>
               <p>Formulir sudah dikosongkan, siap produk berikutnya.</p>
+              <button type="button" autoFocus onClick={() => setShopPopup('')} style={{ background: 'transparent', color: '#8b1e24', border: '2px solid #8b1e24', borderRadius: 999, padding: '10px 28px', fontWeight: 800, cursor: 'pointer', marginRight: 8 }}>Batal</button>
               <button type="button" onClick={() => setShopPopup('')} style={{ background: '#8b1e24', color: '#fff', border: 'none', borderRadius: 999, padding: '10px 28px', fontWeight: 800, cursor: 'pointer' }}>OK</button>
             </div>
           </div>
@@ -1299,12 +1373,16 @@ export default function AdminPage() {
               </form>
             </section>
             <section className="admin-card">
-              <h2>Daftar Meja ({tables.length})</h2>
-              {tables.length === 0 ? (
-                <p className="admin-muted">Belum ada meja.</p>
+              <h2>Daftar Meja ({visibleTables.length})</h2>
+              <label className="admin-check">
+                <input type="checkbox" checked={showInactiveTables} onChange={(e) => setShowInactiveTables(e.target.checked)} />
+                Tampilkan meja nonaktif
+              </label>
+              {visibleTables.length === 0 ? (
+                <p className="admin-muted">{tables.length ? 'Tidak ada meja aktif. Centang "Tampilkan meja nonaktif" untuk melihatnya.' : 'Belum ada meja.'}</p>
               ) : (
                 <ul className="admin-table-list">
-                  {tables.map((table) => (
+                  {visibleTables.map((table) => (
                     <li key={table.id} className="admin-table-row">
                       {table.is_active ? (
                         <img className="admin-qr" src={tableQRUrl(table.id)} alt={`QR ${table.name}`} width="120" height="120" loading="lazy" />
@@ -1390,7 +1468,7 @@ export default function AdminPage() {
               {!menuForm ? (
                 <>
                   <p className="admin-muted">
-                    Menu yang dinonaktifkan tetap terlihat di sini supaya bisa diaktifkan lagi.
+                    Menu nonaktif disembunyikan dari tampilan, data tetap di database. Centang "Tampilkan menu nonaktif" di daftar untuk mengaktifkan lagi.
                     Hapus menu di Admin berarti menonaktifkan, bukan menghapus data pesanan lama.
                   </p>
                   <button type="button" className="admin-login-button" onClick={startAddMenu}>
@@ -1568,6 +1646,10 @@ export default function AdminPage() {
               <label className="admin-field">
                 <span>Cari menu</span>
                 <input type="search" value={menuSearch} onChange={(e) => setMenuSearch(e.target.value)} placeholder="Nama atau deskripsi" />
+              </label>
+              <label className="admin-check">
+                <input type="checkbox" checked={showInactiveMenu} onChange={(e) => setShowInactiveMenu(e.target.checked)} />
+                Tampilkan menu nonaktif
               </label>
               <label className="admin-field">
                 <span>Kategori</span>
@@ -1851,16 +1933,20 @@ export default function AdminPage() {
               </form>
             </section>
             <section className="admin-card">
-              <h2>Daftar User ({users.length})</h2>
+              <h2>Daftar User ({visibleUsers.length})</h2>
+              <label className="admin-check">
+                <input type="checkbox" checked={showInactiveUsers} onChange={(e) => setShowInactiveUsers(e.target.checked)} />
+                Tampilkan user nonaktif
+              </label>
               <p className="admin-muted admin-small">
                 Tidak ada hapus permanen. User dinonaktifkan supaya history tetap utuh dan bisa
                 diaktifkan lagi. Akun sendiri tidak bisa diubah role/status-nya di sini.
               </p>
-              {users.length === 0 ? (
-                <p className="admin-muted">Belum ada user.</p>
+              {visibleUsers.length === 0 ? (
+                <p className="admin-muted">{users.length ? 'Tidak ada user aktif yang tampil.' : 'Belum ada user.'}</p>
               ) : (
                 <ul className="admin-user-list">
-                  {users.map((user) => {
+                  {visibleUsers.map((user) => {
                     const isSelf = auth.user.id === user.id
                     return (
                       <li key={user.id} className="admin-user-row">
@@ -2157,10 +2243,10 @@ export default function AdminPage() {
           <div className="admin-popup">
             <h3>{categoryPopup === 'menu' ? 'Tambah Kategori Menu' : 'Tambah Kategori Toko'}</h3>
             <label className="admin-field"><span>Nama kategori</span>
-              <input type="text" autoFocus value={newCategoryName} onChange={(e) => setNewCategoryName(e.target.value)} placeholder="Contoh: Minuman" />
+              <input type="text" value={newCategoryName} onChange={(e) => setNewCategoryName(e.target.value)} placeholder="Contoh: Minuman" />
             </label>
             <div className="admin-row-actions">
-              <button type="button" onClick={() => { setCategoryPopup(null); setNewCategoryName('') }}>Batal</button>
+              <button type="button" autoFocus onClick={() => { setCategoryPopup(null); setNewCategoryName('') }}>Batal</button>
               <button type="button" className="admin-login-button" disabled={!newCategoryName.trim()} onClick={async () => {
                 try {
                   if (categoryPopup === 'menu') { await createCategory(newCategoryName.trim()); setCategories(await getCategories()) }

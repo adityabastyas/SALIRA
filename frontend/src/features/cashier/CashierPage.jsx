@@ -160,6 +160,7 @@ export default function CashierPage() {
 
   const [tab, setTab] = useState('bills')
   const [maintenancePopup, setMaintenancePopup] = useState(null)
+  const [printerConfirm, setPrinterConfirm] = useState(false)
   const [hodaiPeople, setHodaiPeople] = useState(1)
   const [hodaiPrice, setHodaiPrice] = useState('')
   const [hodaiCart, setHodaiCart] = useState({})
@@ -862,7 +863,13 @@ export default function CashierPage() {
     }
   }, [settings, printerDraft])
 
-  async function handleSavePrinter() {
+  function handleSavePrinter() {
+    if (!printerDraft) return
+    setPrinterConfirm(true)
+  }
+
+  async function confirmSavePrinter() {
+    setPrinterConfirm(false)
     if (!printerDraft) return
     setSavingPrinter(true)
     setPrinterMessage('')
@@ -1059,8 +1066,7 @@ export default function CashierPage() {
             <p className="cashier-muted">
               Kasir memakai akun staf dari backend. Pesanan manual hanya bisa
               dibuat akun kasir; akun admin tetap bisa membuka tagihan,
-              membayar, dan melihat history. Sesi berlaku 12 jam di tablet
-              ini.
+              membayar, dan melihat history.
             </p>
             <form onSubmit={handleLoginSubmit}>
               <label className="cashier-field">
@@ -1139,7 +1145,7 @@ export default function CashierPage() {
               <strong style={{ fontSize: 24 }}>{maintenancePopup ? 'Nyalakan Mode Perbaikan?' : 'Matikan Mode Perbaikan?'}</strong>
               <p>{maintenancePopup ? 'Pelanggan bisa melihat menu, tapi tidak bisa memesan. Menu dan harga masih contoh.' : 'Pelanggan sudah bisa memesan lagi seperti biasa.'}</p>
               <div style={{ display: 'flex', gap: 12, justifyContent: 'center' }}>
-                <button type="button" onClick={() => setMaintenancePopup(null)} style={{ background: 'transparent', color: maintenancePopup ? '#fff' : '#8b1e24', border: `2px solid ${maintenancePopup ? '#fff' : '#8b1e24'}`, borderRadius: 999, padding: '10px 28px', fontWeight: 800, cursor: 'pointer' }}>Batal</button>
+                <button type="button" autoFocus onClick={() => setMaintenancePopup(null)} style={{ background: 'transparent', color: maintenancePopup ? '#fff' : '#8b1e24', border: `2px solid ${maintenancePopup ? '#fff' : '#8b1e24'}`, borderRadius: 999, padding: '10px 28px', fontWeight: 800, cursor: 'pointer' }}>Batal</button>
                 <button type="button" onClick={async () => {
                   try {
                     await setMaintenanceMode(maintenancePopup)
@@ -2171,6 +2177,15 @@ export default function CashierPage() {
         busy={shopBusy || hodaiBusy || creatingManual}
         onConfirm={confirmSale}
         onCancel={() => setSaleConfirm(null)}
+      />
+      <ConfirmDialog
+        open={printerConfirm}
+        title="Simpan saklar printer & laci?"
+        message="Pengaturan saklar printer, laci, dan tiket langsung berlaku di kasir."
+        confirmLabel="Ya, simpan"
+        busy={savingPrinter}
+        onConfirm={confirmSavePrinter}
+        onCancel={() => setPrinterConfirm(false)}
       />
       <ConfirmDialog
         open={payConfirm && !!selectedBill && !!payPreview}
