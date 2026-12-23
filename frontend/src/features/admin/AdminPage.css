@@ -453,3 +453,54 @@
 .admin-history-row .admin-button--danger { flex:0 0 auto; font-weight:800; }
 .admin-shop-thumb { width:84px; height:84px; object-fit:cover; border-radius:14px; flex:0 0 auto; }
 .admin-shop-thumb--placeholder { display:grid; place-items:center; background:#f7ead9; color:#8b1e24; font-size:34px; font-weight:900; }
+
+/* Poles staf 23 Des: filter aktif jelas, toko dua kolom, kepala HP ringkas. */
+.admin-row-actions button.admin-tab--active,
+.admin-filter-row button.admin-tab--active {
+  background: var(--orange);
+  border-color: var(--orange);
+  color: #fff;
+}
+.admin-filter-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 10px;
+}
+.admin-filter-row button { min-height: 44px; white-space: nowrap; }
+.admin-shop-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: 16px;
+  margin-top: 16px;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .admin-shop-layout { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .admin-main { padding: 12px 12px 48px; }
+  .admin-topbar-inner { padding: 10px 12px; gap: 8px; }
+  .admin-brand { font-size: 20px; }
+  .admin-head h1 { font-size: 24px; margin-bottom: 2px; }
+  .admin-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    margin: 12px -12px 2px;
+    padding: 0 12px 6px;
+  }
+  .admin-tabs::-webkit-scrollbar, .admin-filter-row::-webkit-scrollbar { display: none; }
+  .admin-tabs button { flex: 0 0 auto; }
+  .admin-filter-row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    margin-left: -12px;
+    margin-right: -12px;
+    padding: 0 12px 6px;
+  }
+}

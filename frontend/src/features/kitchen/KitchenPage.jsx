@@ -376,11 +376,7 @@ export default function KitchenPage() {
         <div className="kitchen-head">
           <div>
             <h1>Layar Dapur</h1>
-            <p className="muted">
-              {counts.baru} baru masuk · {counts.dimasak} sedang dimasak · Pesanan
-              yang sudah Siap hilang dari layar ini dan menunggu pembayaran di
-              kasir.
-            </p>
+            <p className="muted">{counts.baru} baru · {counts.dimasak} dimasak</p>
           </div>
           <div className="kitchen-head-actions">
             <button type="button" className="refresh-button" onClick={toggleSound} aria-pressed={!muted}>
@@ -394,26 +390,7 @@ export default function KitchenPage() {
 
         {settings?.routing_mode === 'kasir' && (
           <p className="alert alert--warning" role="status">
-            Mode pengiriman saat ini: Kasir Saja. Pesanan baru tidak masuk ke
-            dapur sampai mode diubah di pengaturan (admin).
-          </p>
-        )}
-        {settings && settings.routing_mode !== 'kasir' && (
-          <p className="muted small">
-            Mode pengiriman: {routingLabel(settings.routing_mode)} · Update
-            otomatis saat ada pesanan baru (SSE).
-          </p>
-        )}
-        {settings && (
-          <p className="muted small">
-            Printer:{' '}
-            {printerStatus === 'bridge'
-              ? 'Bridge'
-              : printerStatus === 'off'
-                ? 'nonaktif'
-                : printerStatus === 'browser'
-                  ? 'Browser'
-                  : 'memeriksa…'}
+            Pengiriman pesanan: Kasir saja. Pesanan baru tidak masuk dapur.
           </p>
         )}
 
@@ -440,12 +417,7 @@ export default function KitchenPage() {
 
         {!loading && !loadError && visibleOrders.length === 0 && (
           <section className="kitchen-empty">
-            <h2>Tidak ada pesanan untuk dapur</h2>
-            <p className="muted">
-              Layar akan terisi sendiri begitu pelanggan checkout dari HP-nya.
-              Coba pesan dari tampilan pelanggan di meja lain, atau periksa
-              mode pengiriman di atas.
-            </p>
+            <h2>Tidak ada pesanan.</h2>
           </section>
         )}
 
@@ -466,7 +438,7 @@ export default function KitchenPage() {
                   </span>
                 </div>
                 <p className="order-meta">
-                  {order.bill_code} · {routingLabel(order.routing_mode)} ·{' '}
+                  {order.bill_code} ·{' '}
                   {waiting <= 0 ? 'baru saja' : `${waiting} menit lalu`}
                   {isNew && ' · Baru masuk'}
                 </p>

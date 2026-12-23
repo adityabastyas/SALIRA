@@ -369,3 +369,13 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Poles staf 23 Des: kepala HP ringkas. */
+@media (max-width: 640px) {
+  .kitchen-main { padding: 12px 12px 48px; }
+  .kitchen-topbar-inner { padding: 10px 12px; gap: 8px; }
+  .kitchen-brand { font-size: 20px; }
+  .kitchen-head h1 { font-size: 24px; margin: 0 0 2px; }
+  .kitchen-head-actions { gap: 6px; }
+  .kitchen-head-actions .refresh-button { padding: 8px 12px; min-height: 40px; }
+}

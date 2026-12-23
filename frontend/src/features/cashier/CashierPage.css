@@ -617,16 +617,22 @@
     radial-gradient(700px 380px at -120px 120px, rgba(122, 31, 31, 0.10), transparent 60%),
     var(--bg, #f7f1e5);
 }
+/* Bilah atas solid krem hangat (23 Des, rapat AI + permintaan pemilik:
+   coklat gelap dan gradasi kurang enak, tulisan harus jelas terbaca). */
 .cashier-topbar {
-  background: linear-gradient(90deg, #2b1a12, #4a2417 55%, #6d3418);
-  border-bottom: 3px solid #c98a2c;
-  color: #fff7ea;
+  background: #e8bc85;
+  border-bottom: 2px solid #f1cfa6;
+  color: #221208;
 }
-.cashier-brand { color: #f3c96b; letter-spacing: 0.4px; }
-.cashier-nav-item { color: #f5e3c8; }
-.cashier-nav-item--active { background: rgba(243, 201, 107, 0.22); color: #fff; }
+.cashier-brand { color: #C2410C; letter-spacing: 0.4px; }
+.cashier-nav-item { color: #221208; }
+.cashier-nav-item--active { background: #C2410C; color: #FFFFFF; }
+.cashier-topbar .staff-navbar-item { color: #221208; }
+.cashier-topbar .staff-navbar-item--active { background: #C2410C; color: #FFFFFF; }
+.cashier-topbar .cashier-muted,
+.cashier-topbar .staff-navbar-user { color: #221208 !important; }
 .cashier-logout-button {
-  background: transparent; color: #fff7ea; border-color: rgba(255,247,234,0.45);
+  background: #FFFFFF; color: #221208; border: 1px solid #F3D8B8;
 }
 .cashier-head h1 { color: #3a2013; }
 .cashier-tabs { gap: 10px; }
@@ -735,3 +741,22 @@
 .cashier-sticky-pay { position: sticky; bottom: 10px; z-index: 5; width:100%; padding:15px; border-radius:14px; box-shadow:0 10px 24px rgba(19,115,51,.35); }
 .cashier-quick-amounts button { font-weight:800; color:#4a2417; background:#fff3d6; border:1.5px solid #c98a2c; }
 .cashier-history-row { background:#fffdf8; border:1px solid #e3cfb4; border-radius:14px; padding:12px; }
+
+/* Poles staf 23 Des: kepala HP ringkas, tab geser menyamping. */
+@media (max-width: 640px) {
+  .cashier-main { padding: 12px 12px 48px; }
+  .cashier-topbar-inner { padding: 10px 12px; gap: 8px; }
+  .cashier-brand { font-size: 20px; }
+  .cashier-head h1 { font-size: 24px; margin: 0; }
+  .cashier-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    margin-left: -12px;
+    margin-right: -12px;
+    padding: 0 12px 6px;
+  }
+  .cashier-tabs::-webkit-scrollbar { display: none; }
+  .cashier-tab { flex: 0 0 auto; min-height: 44px; }
+}

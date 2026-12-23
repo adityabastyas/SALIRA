@@ -273,6 +273,31 @@ export default function AdminPage() {
     if (auth && isAdmin) loadData()
   }, [auth, isAdmin, loadData])
 
+  // Pengaturan dimuat ulang berkala dan saat tab aktif lagi, supaya
+  // Mode Perbaikan tidak basi di tab Admin yang lama terbuka. Hanya
+  // status pengaturan yang diperbarui; isian form yang sedang diketik
+  // tidak ditimpa.
+  useEffect(() => {
+    if (!auth || !isAdmin) return undefined
+    let alive = true
+    async function refreshSettings() {
+      try {
+        const fresh = await getSettings()
+        if (alive) setSettings(fresh)
+      } catch { /* diam: muat berikutnya mencoba lagi */ }
+    }
+    const timer = setInterval(refreshSettings, 30000)
+    function onVisible() { if (document.visibilityState === 'visible') refreshSettings() }
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', refreshSettings)
+    return () => {
+      alive = false
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', refreshSettings)
+    }
+  }, [auth, isAdmin])
+
   async function handleLogin(event) {
     event?.preventDefault()
     setLoggingIn(true)
@@ -504,9 +529,9 @@ export default function AdminPage() {
 
   async function handleDeleteHistoryItem(row) {
     setConfirmDialog({
-      title: `Hapus history ${row.bill_code}?`,
+      title: `Hapus riwayat ${row.bill_code}?`,
       message: `Catatan pembayaran ${row.bill_code} (${row.source === 'toko' ? 'Toko' : row.source === 'tabehodai' ? 'Tabehodai' : `Meja ${row.table_number}`}, total ${formatYen(row.total)}) akan dihapus permanen dan tidak bisa dikembalikan.\nPesanannya tetap tersimpan sebagai lunas; yang hilang hanya catatan pembayaran ini.`,
-      confirmLabel: 'Hapus history',
+      confirmLabel: 'Hapus riwayat',
       danger: true,
       run: async () => {
         setActionError('')
@@ -514,7 +539,7 @@ export default function AdminPage() {
         try {
           await deleteHistoryItem(row.payment_id)
           await loadAdminHistory()
-          setNotice(`History ${row.bill_code} dihapus.`)
+          setNotice(`Riwayat ${row.bill_code} dihapus.`)
         } catch (err) {
           showError(err)
         }
@@ -524,11 +549,11 @@ export default function AdminPage() {
 
   async function handleDeleteHistoryRange() {
     const total = history.reduce((sum, row) => sum + row.total, 0)
-    const scopeLabel = `${history.length} history yang sedang tampil dan dikonfirmasi ini`
+    const scopeLabel = `${history.length} riwayat yang sedang tampil dan dikonfirmasi ini`
     setConfirmDialog({
-      title: 'Hapus history hasil filter?',
+      title: 'Hapus riwayat hasil filter?',
       message: `${scopeLabel} (total ${formatYen(total)}) akan dihapus permanen dan tidak bisa dikembalikan.\nPesanan-pesanan tetap tersimpan sebagai lunas; yang hilang hanya catatan pembayarannya.`,
-      confirmLabel: 'Hapus history',
+      confirmLabel: 'Hapus riwayat',
       danger: true,
       run: async () => {
         setActionError('')
@@ -536,7 +561,7 @@ export default function AdminPage() {
         try {
           const result = await deleteHistoryRange(history.map((row) => row.payment_id))
           await loadAdminHistory()
-          setNotice(`${result.deleted || 0} history dihapus.`)
+          setNotice(`${result.deleted || 0} riwayat dihapus.`)
         } catch (err) {
           showError(err)
         }
@@ -952,7 +977,7 @@ export default function AdminPage() {
       return
     }
     if (!confirmed) {
-      setConfirmDialog({ title: 'Simpan pengaturan?', message: 'Pengaturan routing, pajak, telepon, dan alamat langsung berlaku untuk pesanan baru.', confirmLabel: 'Ya, simpan', run: () => handleSaveSettings(null, true) })
+      setConfirmDialog({ title: 'Simpan pengaturan?', message: 'Pengaturan pengiriman pesanan, pajak, telepon, dan alamat langsung berlaku untuk pesanan baru.', confirmLabel: 'Ya, simpan', run: () => handleSaveSettings(null, true) })
       return
     }
     setSavingSettings(true)
@@ -1029,7 +1054,7 @@ export default function AdminPage() {
       return
     }
     if (!confirmed) {
-      setConfirmDialog({ title: 'Tambah user?', message: `User "${newUsername.trim()}" dengan role ${newRole} ditambahkan.`, confirmLabel: 'Ya, tambah', run: () => handleAddUser(null, true) })
+      setConfirmDialog({ title: 'Tambah user?', message: `User "${newUsername.trim()}" dengan jabatan ${newRole} ditambahkan.`, confirmLabel: 'Ya, tambah', run: () => handleAddUser(null, true) })
       return
     }
     setSavingUser(true)
@@ -1055,7 +1080,7 @@ export default function AdminPage() {
     const role = roleDrafts[user.id]
     if (!role || role === user.role) return
     if (!confirmed) {
-      setConfirmDialog({ title: 'Simpan role?', message: `Role ${user.username} diubah dari ${user.role} menjadi ${role}.`, confirmLabel: 'Ya, simpan', run: () => handleSaveRole(user, true) })
+      setConfirmDialog({ title: 'Simpan jabatan?', message: `Jabatan ${user.username} diubah dari ${user.role} menjadi ${role}.`, confirmLabel: 'Ya, simpan', run: () => handleSaveRole(user, true) })
       return
     }
     setActionError('')
@@ -1063,7 +1088,7 @@ export default function AdminPage() {
       await updateUser(user.id, { role })
       const freshUsers = await getUsers()
       setUsers(freshUsers)
-      setNotice(`Role ${user.username} diubah menjadi ${role}.`)
+      setNotice(`Jabatan ${user.username} diubah menjadi ${role}.`)
     } catch (err) {
       showError(err)
     }
@@ -1074,7 +1099,7 @@ export default function AdminPage() {
     if (!next) {
       setConfirmDialog({
         title: `Nonaktifkan user ${user.username}?`,
-        message: 'User ini tidak bisa login lagi, tapi history-nya tetap ada.',
+        message: 'User ini tidak bisa login lagi, tapi riwayatnya tetap ada.',
         confirmLabel: 'Nonaktifkan',
         danger: true,
         run: async () => {
@@ -1269,19 +1294,18 @@ export default function AdminPage() {
       <main className="admin-main">
         <div className="admin-head" style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           <h1>Admin Salira</h1>
-            <button type="button" title="Nyalakan saat menu dan harga masih contoh. Pelanggan bisa melihat menu, tapi tidak bisa memesan."
+            <button type="button" title="Pelanggan bisa melihat menu, tapi tidak bisa memesan."
               style={{ marginLeft: 'auto', background: settings?.maintenance_mode ? '#8b1e24' : '#fff', color: settings?.maintenance_mode ? '#fff' : '#b3261e', border: '2px solid #b3261e', borderRadius: 999, padding: '6px 12px', fontWeight: 800, fontSize: 13, cursor: 'pointer', whiteSpace: 'nowrap' }}
               onClick={() => setMaintenancePopup(!settings?.maintenance_mode)}>
               Mode Perbaikan: {settings?.maintenance_mode ? 'MENYALA' : 'MATI'}
             </button>
-          <p className="admin-muted">Kelola meja, menu, pengaturan, user, dan history dari satu halaman. Admin punya kendali penuh, termasuk hapus history.</p>
         </div>
 
         {maintenancePopup !== null && (
           <div style={{ position: 'fixed', inset: 0, zIndex: 120, background: 'rgba(0,0,0,.45)', display: 'grid', placeItems: 'center', padding: 20 }} role="dialog" aria-modal="true">
             <div style={{ background: maintenancePopup ? '#8b1e24' : '#fff', color: maintenancePopup ? '#fff' : '#3d2314', borderRadius: 20, padding: 28, maxWidth: 420, textAlign: 'center', boxShadow: '0 20px 50px rgba(0,0,0,.35)' }}>
               <strong style={{ fontSize: 24 }}>{maintenancePopup ? 'Nyalakan Mode Perbaikan?' : 'Matikan Mode Perbaikan?'}</strong>
-              <p>{maintenancePopup ? 'Pelanggan bisa melihat menu, tapi tidak bisa memesan. Menu dan harga masih contoh.' : 'Pelanggan sudah bisa memesan lagi seperti biasa.'}</p>
+              <p>{maintenancePopup ? 'Pelanggan bisa melihat menu, tapi tidak bisa memesan.' : 'Pelanggan sudah bisa memesan lagi seperti biasa.'}</p>
               <div style={{ display: 'flex', gap: 12, justifyContent: 'center' }}>
                 <button type="button" autoFocus onClick={() => setMaintenancePopup(null)} style={{ background: 'transparent', color: maintenancePopup ? '#fff' : '#8b1e24', border: `2px solid ${maintenancePopup ? '#fff' : '#8b1e24'}`, borderRadius: 999, padding: '10px 28px', fontWeight: 800, cursor: 'pointer' }}>Batal</button>
                 <button type="button" onClick={async () => {
@@ -1312,7 +1336,7 @@ export default function AdminPage() {
             Produk Toko
           </button>
           <button type="button" className={`admin-tab${tab === 'history' ? ' admin-tab--active' : ''}`} onClick={() => setTab('history')}>
-            History
+            Riwayat
           </button>
         </div>
 
@@ -1350,15 +1374,7 @@ export default function AdminPage() {
           <div className="admin-grid">
             <section className="admin-card">
               <h2>Tambah Meja</h2>
-              <p className="admin-muted admin-small">
-                Nomor meja harus unik dan tidak bisa diubah, karena nomor itu
-                identitas QR dan kode tagihan meja tersebut. Nama meja bisa
-                diubah di daftar di bawah. Meja yang sudah ada history hanya
-                bisa dinonaktifkan, supaya history-nya tetap tersimpan dan
-                bisa diaktifkan lagi. Hapus permanen hanya untuk meja yang
-                belum pernah ada pesanan sama sekali. Meja yang masih ada
-                tagihan belum lunas tidak bisa dinonaktifkan.
-              </p>
+              <p className="admin-muted admin-small">Nomor meja tidak bisa diubah setelah dibuat.</p>
               <form onSubmit={handleAddTable}>
                 <label className="admin-field">
                   <span>Nomor meja</span>
@@ -1450,7 +1466,7 @@ export default function AdminPage() {
                             </button>
                           )}
                           {table.has_orders && (
-                            <span className="admin-muted admin-small">Ada history, tidak bisa dihapus permanen.</span>
+                            <span className="admin-muted admin-small">Ada riwayat, tidak bisa dihapus permanen.</span>
                           )}
                         </div>
                       </div>
@@ -1468,10 +1484,7 @@ export default function AdminPage() {
               <h2>{menuForm?.id ? 'Ubah Menu' : 'Tambah Menu'}</h2>
               {!menuForm ? (
                 <>
-                  <p className="admin-muted">
-                    Menu nonaktif disembunyikan dari tampilan, data tetap di database. Centang "Tampilkan menu nonaktif" di daftar untuk mengaktifkan lagi.
-                    Hapus menu di Admin berarti menonaktifkan, bukan menghapus data pesanan lama.
-                  </p>
+                  <p className="admin-muted">Menu nonaktif disembunyikan dari tampilan. Centang "Tampilkan menu nonaktif" untuk mengaktifkan lagi.</p>
                   <button type="button" className="admin-login-button" onClick={startAddMenu}>
                     + Tambah Menu Baru
                   </button>
@@ -1705,7 +1718,7 @@ export default function AdminPage() {
           <section className="admin-card">
             <h2>Pengaturan</h2>
             <p className="admin-muted">
-              Perubahan langsung berlaku untuk pesanan baru. Mengubah mode routing mengubah
+              Perubahan langsung berlaku untuk pesanan baru. Mengubah pengiriman pesanan mengubah
               layar mana yang menerima pesanan baru: dapur, kasir, atau keduanya.
             </p>
             {settings && (
@@ -1902,7 +1915,7 @@ export default function AdminPage() {
                   <input type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required />
                 </label>
                 <label className="admin-field">
-                  <span>Role</span>
+                  <span>Jabatan</span>
                   <select value={newRole} onChange={(e) => setNewRole(e.target.value)}>
                     <option value="kasir">Kasir</option>
                     <option value="admin">Admin</option>
@@ -1938,10 +1951,7 @@ export default function AdminPage() {
                 <input type="checkbox" checked={showInactiveUsers} onChange={(e) => setShowInactiveUsers(e.target.checked)} />
                 Tampilkan user nonaktif
               </label>
-              <p className="admin-muted admin-small">
-                Tidak ada hapus permanen. User dinonaktifkan supaya history tetap utuh dan bisa
-                diaktifkan lagi. Akun sendiri tidak bisa diubah role/status-nya di sini.
-              </p>
+              <p className="admin-muted admin-small">User dinonaktifkan, tidak dihapus, supaya riwayat tetap utuh.</p>
               {visibleUsers.length === 0 ? (
                 <p className="admin-muted">{users.length ? 'Tidak ada user aktif yang tampil.' : 'Belum ada user.'}</p>
               ) : (
@@ -1959,7 +1969,7 @@ export default function AdminPage() {
                           </p>
                         </div>
                         <label className="admin-field">
-                          <span>Role</span>
+                          <span>Jabatan</span>
                           <select value={roleDrafts[user.id] || user.role} disabled={isSelf} onChange={(e) => setRoleDrafts({ ...roleDrafts, [user.id]: e.target.value })}>
                             <option value="kasir">Kasir</option>
                             <option value="admin">Admin</option>
@@ -1967,7 +1977,7 @@ export default function AdminPage() {
                         </label>
                         <div className="admin-row-actions">
                           <button type="button" disabled={isSelf || (roleDrafts[user.id] || user.role) === user.role} onClick={() => handleSaveRole(user)}>
-                            Simpan role
+                            Simpan jabatan
                           </button>
                           <button type="button" disabled={isSelf} onClick={() => handleToggleUserActive(user)}>
                             {user.is_active ? 'Nonaktifkan' : 'Aktifkan lagi'}
@@ -2018,13 +2028,10 @@ export default function AdminPage() {
         )}
 
                 {tab === 'toko' && (
-          <section className="admin-card" aria-label="Produk supermarket kecil" ref={shopFormRef}>
-            <h2>Produk Toko — Supermarket Kecil</h2>
-            <p className="admin-muted admin-small">
-              Katalog terpisah dari menu restoran, pelanggan meja tidak melihatnya.
-              Produk berlabel (contoh) adalah contoh, ganti dengan produk dan harga asli.
-              Stok -1 berarti tidak dilacak, 0 habis.
-            </p>
+          <div className="admin-shop-layout">
+          <section className="admin-card" aria-label="Form produk toko" ref={shopFormRef}>
+            <h2>Produk Toko</h2>
+            <p className="admin-muted admin-small">Stok -1 = tidak dilacak, 0 = habis.</p>
             <form onSubmit={handleSaveShopProduct}>
               <label className="admin-field"><span>Nama produk</span>
                 <input type="text" value={shopForm.name} onChange={(e) => setShopForm({ ...shopForm, name: e.target.value })} required />
@@ -2070,22 +2077,26 @@ export default function AdminPage() {
               </div>
               <button type="button" onClick={() => { setNewCategoryName(''); setCategoryPopup('toko') }}>+ Tambah Kategori Toko</button>
             </div>
+          </section>
+          <section className="admin-card" aria-label="Daftar produk toko">
+            <h2>Daftar Produk ({shopProducts.length})</h2>
             <label className="admin-field"><span>Cari produk toko</span>
               <input type="search" value={shopSearch} onChange={(e) => setShopSearch(e.target.value)} placeholder="Ketik nama produk" />
             </label>
-            <div className="admin-row-actions">
-              <button type="button" className={shopFilterCategory === 'all' ? 'admin-tab admin-tab--active' : 'admin-tab'} onClick={() => setShopFilterCategory('all')}>Semua kategori</button>
+            <div className="admin-filter-row" role="group" aria-label="Filter kategori produk">
+              <button type="button" aria-pressed={shopFilterCategory === 'all'} className={shopFilterCategory === 'all' ? 'admin-tab admin-tab--active' : 'admin-tab'} onClick={() => setShopFilterCategory('all')}>{shopFilterCategory === 'all' ? '✓ ' : ''}Semua kategori</button>
               {shopCategories.map((c) => (
-                <button key={c.id} type="button" className={shopFilterCategory === String(c.id) ? 'admin-tab admin-tab--active' : 'admin-tab'} onClick={() => setShopFilterCategory(String(c.id))}>{c.name}</button>
+                <button key={c.id} type="button" aria-pressed={shopFilterCategory === String(c.id)} className={shopFilterCategory === String(c.id) ? 'admin-tab admin-tab--active' : 'admin-tab'} onClick={() => setShopFilterCategory(String(c.id))}>{shopFilterCategory === String(c.id) ? '✓ ' : ''}{c.name}</button>
               ))}
             </div>
-            <div className="admin-row-actions">
+            <div className="admin-filter-row" role="group" aria-label="Filter status dan stok produk">
               {[['all','Semua status'],['aktif','Aktif'],['nonaktif','Nonaktif']].map(([v,label]) => (
-                <button key={v} type="button" className={shopFilterStatus === v ? 'admin-tab admin-tab--active' : 'admin-tab'} onClick={() => setShopFilterStatus(v)}>{label}</button>
+                <button key={v} type="button" aria-pressed={shopFilterStatus === v} className={shopFilterStatus === v ? 'admin-tab admin-tab--active' : 'admin-tab'} onClick={() => setShopFilterStatus(v)}>{shopFilterStatus === v ? '✓ ' : ''}{label}</button>
               ))}
               {[['all','Semua stok'],['habis','Habis'],['ada','Masih ada']].map(([v,label]) => (
-                <button key={v} type="button" className={shopFilterStock === v ? 'admin-tab admin-tab--active' : 'admin-tab'} onClick={() => setShopFilterStock(v)}>{label}</button>
+                <button key={v} type="button" aria-pressed={shopFilterStock === v} className={shopFilterStock === v ? 'admin-tab admin-tab--active' : 'admin-tab'} onClick={() => setShopFilterStock(v)}>{shopFilterStock === v ? '✓ ' : ''}{label}</button>
               ))}
+              <button type="button" className="admin-tab" disabled={shopFilterCategory === 'all' && shopFilterStatus === 'aktif' && shopFilterStock === 'all'} onClick={() => { setShopFilterCategory('all'); setShopFilterStatus('aktif'); setShopFilterStock('all') }}>Reset Filter</button>
             </div>
             <ul className="admin-history-list">
               {shopProducts
@@ -2102,9 +2113,23 @@ export default function AdminPage() {
                   </div>
                   <div className="admin-row-actions">
                     <button type="button" onClick={() => { setShopForm({ id: p.id, category_id: String(p.category_id), name: p.name, price: String(p.price), stock: String(p.stock), image_url: p.image_url || '', is_active: p.is_active, tax_rate_type: p.tax_rate_type || 'reduced' }); scrollToForm(shopFormRef) }}>Ubah</button>
+                    {!p.is_active && (
+                      <button type="button" onClick={() => setConfirmDialog({
+                        title: `Aktifkan lagi produk ${p.name}?`,
+                        message: `Produk "${p.name}" tampil lagi di kasir.`,
+                        confirmLabel: 'Aktifkan lagi',
+                        run: async () => {
+                          try {
+                            await updateShopProduct(p.id, { category_id: p.category_id, name: p.name, price: p.price, stock: p.stock, image_url: p.image_url || '', is_active: true, tax_rate_type: p.tax_rate_type || 'reduced' })
+                            await loadShop()
+                            setNotice(`Produk ${p.name} diaktifkan lagi.`)
+                          } catch (err) { showError(err) }
+                        },
+                      })}>Aktifkan lagi</button>
+                    )}
                     <button type="button" className="admin-button--danger" onClick={() => setConfirmDialog({
                       title: 'Hapus produk toko?',
-                      message: `Produk "${p.name}" dihapus. Kalau sudah pernah terjual, produk hanya dinonaktifkan supaya history tetap utuh.`,
+                      message: `Produk "${p.name}" dihapus. Kalau sudah pernah terjual, produk hanya dinonaktifkan supaya riwayat tetap utuh.`, 
                       confirmLabel: 'Hapus produk', danger: true,
                       run: async () => {
                         try { await deleteShopProduct(p.id); await loadShop() } catch (err) { showError(err) }
@@ -2115,17 +2140,13 @@ export default function AdminPage() {
               ))}
             </ul>
           </section>
+          </div>
         )}
 
         {tab === 'history' && (
           <section className="admin-card">
-            <h2>History pembayaran</h2>
-            <p className="admin-muted">
-              Admin punya kendali penuh atas history: lihat dengan filter lengkap dan hapus
-              kalau perlu. Menghapus history hanya menghapus catatan pembayaran; pesanan
-              tetap tersimpan sebagai lunas. Waktu bayar ditampilkan lengkap dengan jam.
-              Kasir tidak punya tombol hapus di halaman Kasir.
-            </p>
+            <h2>Riwayat pembayaran</h2>
+            <p className="admin-muted">Menghapus riwayat hanya menghapus catatan pembayaran.</p>
             <div className="admin-history-filters">
               <label className="admin-field">
                 <span>Periode</span>
@@ -2191,7 +2212,7 @@ export default function AdminPage() {
               </button>
               {history.length > 0 && (
                 <button type="button" className="admin-button--danger" onClick={handleDeleteHistoryRange}>
-                  Hapus history hasil filter ({history.length})
+                  Hapus riwayat hasil filter ({history.length})
                 </button>
               )}
             </div>
@@ -2201,9 +2222,9 @@ export default function AdminPage() {
               </p>
             )}
             {historyLoading ? (
-              <p className="admin-muted">Memuat history…</p>
+              <p className="admin-muted">Memuat riwayat…</p>
             ) : history.length === 0 ? (
-              <p className="admin-muted">Tidak ada history untuk filter ini.</p>
+              <p className="admin-muted">Tidak ada riwayat untuk filter ini.</p>
             ) : (
               <ul className="admin-history-list">
                 {history.map((row) => (

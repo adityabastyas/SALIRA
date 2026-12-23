@@ -1124,23 +1124,18 @@ export default function CashierPage() {
       <main className="cashier-main">
         <div className="cashier-head" style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           <h1>Kasir</h1>
-            <button type="button" title="Nyalakan saat menu dan harga masih contoh. Pelanggan bisa melihat menu, tapi tidak bisa memesan."
+            <button type="button" title="Pelanggan bisa melihat menu, tapi tidak bisa memesan."
               style={{ marginLeft: 'auto', background: settings?.maintenance_mode ? '#8b1e24' : '#fff', color: settings?.maintenance_mode ? '#fff' : '#b3261e', border: '2px solid #b3261e', borderRadius: 999, padding: '6px 12px', fontWeight: 800, fontSize: 13, cursor: 'pointer', whiteSpace: 'nowrap' }}
               onClick={() => setMaintenancePopup(!settings?.maintenance_mode)}>
               Mode Perbaikan: {settings?.maintenance_mode ? 'MENYALA' : 'MATI'}
             </button>
-          <p className="cashier-muted">
-            Pembayaran tunai setelah makan. Satu tagihan melunasi semua
-            pesanan di meja itu sekaligus; setelah lunas, meja kembali
-            kosong untuk pelanggan berikutnya.
-          </p>
         </div>
 
         {maintenancePopup !== null && (
           <div style={{ position: 'fixed', inset: 0, zIndex: 120, background: 'rgba(0,0,0,.45)', display: 'grid', placeItems: 'center', padding: 20 }} role="dialog" aria-modal="true">
             <div style={{ background: maintenancePopup ? '#8b1e24' : '#fff', color: maintenancePopup ? '#fff' : '#3d2314', borderRadius: 20, padding: 28, maxWidth: 420, textAlign: 'center', boxShadow: '0 20px 50px rgba(0,0,0,.35)' }}>
               <strong style={{ fontSize: 24 }}>{maintenancePopup ? 'Nyalakan Mode Perbaikan?' : 'Matikan Mode Perbaikan?'}</strong>
-              <p>{maintenancePopup ? 'Pelanggan bisa melihat menu, tapi tidak bisa memesan. Menu dan harga masih contoh.' : 'Pelanggan sudah bisa memesan lagi seperti biasa.'}</p>
+              <p>{maintenancePopup ? 'Pelanggan bisa melihat menu, tapi tidak bisa memesan.' : 'Pelanggan sudah bisa memesan lagi seperti biasa.'}</p>
               <div style={{ display: 'flex', gap: 12, justifyContent: 'center' }}>
                 <button type="button" autoFocus onClick={() => setMaintenancePopup(null)} style={{ background: 'transparent', color: maintenancePopup ? '#fff' : '#8b1e24', border: `2px solid ${maintenancePopup ? '#fff' : '#8b1e24'}`, borderRadius: 999, padding: '10px 28px', fontWeight: 800, cursor: 'pointer' }}>Batal</button>
                 <button type="button" onClick={async () => {
@@ -1198,14 +1193,13 @@ export default function CashierPage() {
             className={tab === 'history' ? 'cashier-tab cashier-tab--active' : 'cashier-tab'}
             onClick={() => setTab('history')}
           >
-            History
+            Riwayat
           </button>
         </div>
 
         {settings?.routing_mode === 'dapur' && (
           <p className="cashier-alert cashier-alert--warning" role="status">
-            Mode pengiriman saat ini: Dapur Saja. Pesanan baru tidak masuk ke
-            kasir sampai mode diubah di pengaturan (admin).
+            Pengiriman pesanan: Dapur saja. Pesanan baru tidak masuk kasir.
           </p>
         )}
 
@@ -1233,11 +1227,11 @@ export default function CashierPage() {
             Printer kasir: {settings?.cashier_printer_model || 'HS-KH80UL'} ({settings?.cashier_printer_width_mm || 80}mm,{' '}
             {settings?.cashier_printer_connection || 'usb'}). Status printer:{' '}
             {printerStatus === 'bridge'
-              ? 'Bridge'
+              ? 'siap'
               : printerStatus === 'off'
                 ? 'nonaktif'
                 : printerStatus === 'browser'
-                  ? 'Browser'
+                  ? 'lewat browser'
                   : 'memeriksa…'}
           </p>
           {printerDraft && (
@@ -1328,10 +1322,7 @@ export default function CashierPage() {
               )}
               {loading && bills.length === 0 && <p className="cashier-muted">Memuat tagihan…</p>}
               {!loading && visibleBills.length === 0 && (
-                <p className="cashier-muted">
-                  Tidak ada tagihan belum lunas untuk kasir. Tagihan muncul
-                  begitu ada pesanan yang routing-nya ke kasir.
-                </p>
+                <p className="cashier-muted">Belum ada tagihan.</p>
               )}
               <ul className="cashier-bill-list">
                 {visibleBills.map((bill) => (
@@ -1931,11 +1922,9 @@ export default function CashierPage() {
 
         {tab === 'history' && (
           <section className="cashier-card">
-            <h2>History pembayaran</h2>
+            <h2>Riwayat pembayaran</h2>
             <p className="cashier-muted cashier-small">
-              Waktu bayar ditampilkan lengkap dengan jam di tiap baris. Hapus history hanya bisa
-              dilakukan admin di halaman Admin.
-            </p>
+              Hapus riwayat hanya bisa di Admin.</p>
             <form
               className="cashier-history-filters"
               onSubmit={(e) => {
@@ -2029,7 +2018,7 @@ export default function CashierPage() {
                 {historyError}
               </p>
             )}
-            {historyLoading && history.length === 0 && <p className="cashier-muted">Memuat history…</p>}
+            {historyLoading && history.length === 0 && <p className="cashier-muted">Memuat riwayat…</p>}
             {!historyLoading && history.length === 0 && (
               <p className="cashier-muted">Belum ada pembayaran untuk filter ini.</p>
             )}
