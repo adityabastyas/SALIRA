@@ -513,12 +513,8 @@ export default function AdminPage() {
   }
 
   async function handleDeleteHistoryRange() {
-    const range = historyRange()
     const total = history.reduce((sum, row) => sum + row.total, 0)
-    const scopeLabel =
-      historyMode === 'semua' && !historyTable.trim()
-        ? 'SEMUA history pembayaran'
-        : `${history.length} history hasil filter yang sedang tampil`
+    const scopeLabel = `${history.length} history yang sedang tampil dan dikonfirmasi ini`
     setConfirmDialog({
       title: 'Hapus history hasil filter?',
       message: `${scopeLabel} (total ${formatYen(total)}) akan dihapus permanen dan tidak bisa dikembalikan.\nPesanan-pesanan tetap tersimpan sebagai lunas; yang hilang hanya catatan pembayarannya.`,
@@ -528,12 +524,7 @@ export default function AdminPage() {
         setActionError('')
         setNotice('')
         try {
-          const result = await deleteHistoryRange({
-            table: historyTable.trim() || undefined,
-            from: range.from,
-            to: range.to,
-            scope: historyMode === 'semua' && !historyTable.trim() ? 'all' : undefined,
-          })
+          const result = await deleteHistoryRange(history.map((row) => row.payment_id))
           await loadAdminHistory()
           setNotice(`${result.deleted || 0} history dihapus.`)
         } catch (err) {

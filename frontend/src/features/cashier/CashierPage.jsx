@@ -1026,7 +1026,10 @@ export default function CashierPage() {
       clearIdemKey('tabehodai')
       const fmt = (iso) => new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
       setHodaiMsg(`${sale.code}: ${sale.people} orang, mulai ${fmt(sale.started_at)}, selesai ${fmt(sale.ends_at)}. Kembalian ${formatYen(sale.change)}.`)
-      void printTabehodaiReceipt(sale, new Date().toLocaleString('id-ID'), { kickDrawer: true })
+      if (settings?.printer_enabled && settings?.cashier_printer_enabled) {
+        void printTabehodaiReceipt(sale, new Date().toLocaleString('id-ID'),
+          { kickDrawer: Boolean(settings?.drawer_enabled) })
+      }
       setHodaiPaid(''); setHodaiPeople(1); setHodaiCart({}); setHodaiPrice('')
       setHodaiSearch(''); setHodaiCategory('all')
       setSettings((prev) => ({ ...prev, tabehodai_price: payload.price }))
@@ -1863,7 +1866,7 @@ export default function CashierPage() {
                   const product = await quickCreateShopProduct(quickName.trim(), Number(quickPrice))
                   setShopProducts((prev) => {
                     const rest = prev.filter((p) => p.id !== product.id)
-                    return [...rest, { ...product, category_id: product.category_id ?? 'baru', image_url: '' }]
+                    return [...rest, { ...product, category_id: product.category_id ?? 'baru', image_url: '', tax_rate_type: product.tax_rate_type || 'reduced' }]
                   })
                   setShopCart((prev) => ({ ...prev, [product.id]: (prev[product.id] || 0) + quickQty }))
                   setQuickName(''); setQuickPrice(''); setQuickQty(1)

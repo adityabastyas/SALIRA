@@ -290,6 +290,7 @@ class MainActivity : Activity() {
         return try {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
+                setRequestProperty("X-Salira-Bridge", "1")
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
             }
@@ -309,6 +310,7 @@ class MainActivity : Activity() {
                 requestMethod = "POST"
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("X-Salira-Bridge", "1")
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
             }

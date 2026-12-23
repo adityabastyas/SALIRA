@@ -15,6 +15,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"salira-backend/internal/auth"
 	"salira-backend/internal/db"
@@ -30,6 +32,11 @@ type Server struct {
 	TableLinkSecret string
 	CustomerBaseURL string
 	UploadDir       string // folder foto menu hasil upload (default: uploads/)
+
+	// Rem login: kegagalan per akun+IP di memori (restart server
+	// mereset hitungan; cukup untuk memperlambat tebak password).
+	loginMu       sync.Mutex
+	loginFailures map[string][]time.Time
 }
 
 // userKey adalah kunci context untuk user yang sudah login.

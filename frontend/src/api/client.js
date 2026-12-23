@@ -368,17 +368,13 @@ export function deleteHistoryItem(paymentId) {
   return staffRequest(`/api/history/${paymentId}`, { method: 'DELETE' })
 }
 
-// Hapus history dalam rentang filter — admin saja. filter: {table, from,
-// to, scope}. scope='all' wajib kalau tanpa filter sama sekali (hapus
-// semua history). Menjawab {deleted, total}.
-export function deleteHistoryRange(filter = {}) {
-  const params = new URLSearchParams()
-  if (filter.table) params.set('table', String(filter.table))
-  if (filter.from) params.set('from', filter.from)
-  if (filter.to) params.set('to', filter.to)
-  if (filter.scope) params.set('scope', filter.scope)
-  const query = params.toString()
-  return staffRequest(`/api/history${query ? `?${query}` : ''}`, { method: 'DELETE' })
+// Hapus history tepat baris yang dikonfirmasi admin (ids dari daftar
+// yang tampil, maks 500). Backend menghapus tepat ID itu, tidak lebih.
+export function deleteHistoryRange(ids = []) {
+  return staffRequest('/api/history', {
+    method: 'DELETE',
+    body: JSON.stringify({ ids }),
+  })
 }
 
 // Simpan pengaturan printer & laci saja. Boleh diubah admin DAN kasir;

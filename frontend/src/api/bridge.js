@@ -52,7 +52,7 @@ async function fetchWithTimeout(url, options, timeoutMs) {
 export async function getBridgeStatus() {
   const base = getBridgeUrl()
   try {
-    const response = await fetchWithTimeout(`${base}/status`, { method: 'GET' }, 1200)
+    const response = await fetchWithTimeout(`${base}/status`, { method: 'GET', headers: { 'X-Salira-Bridge': '1' } }, 1200)
     const data = await response.json().catch(() => null)
     if (!response.ok) {
       return {
@@ -99,7 +99,7 @@ export async function sendPrintJob(payload) {
       `${base}/print`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Salira-Bridge': '1' },
         body: JSON.stringify(payload),
       },
       3000,

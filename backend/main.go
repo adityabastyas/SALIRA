@@ -58,6 +58,25 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
 
+	// Fail-start: secret kosong/lemah/default TIDAK boleh jalan.
+	// Secret ini menandatangani token login dan (kalau TABLE_QR_SECRET
+	// kosong) kode QR meja; secret yang bisa ditebak = admin dan QR
+	// semua meja bisa dipalsukan. Server menolak start sampai diisi
+	// teks acak minimal 32 karakter di .env / environment.
+	jwtSecret := strings.TrimSpace(os.Getenv("JWT_SECRET"))
+	if !strongSecret(jwtSecret) {
+		logger.Error("JWT_SECRET kosong/lemah: isi teks acak minimal 32 karakter di .env lalu start ulang")
+		os.Exit(1)
+	}
+	tableSecret := strings.TrimSpace(os.Getenv("TABLE_QR_SECRET"))
+	if tableSecret != "" && !strongSecret(tableSecret) {
+		logger.Error("TABLE_QR_SECRET lemah: isi teks acak minimal 32 karakter, atau kosongkan untuk memakai JWT_SECRET")
+		os.Exit(1)
+	}
+	if tableSecret == "" {
+		tableSecret = jwtSecret
+	}
+
 	dbPath := getEnv("DATABASE_PATH", "salira.db")
 	conn, err := db.Open(dbPath)
 	if err != nil {
@@ -112,7 +131,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	jwtSecret := getEnv("JWT_SECRET", "ganti-secret-ini-di-env")
 	srv := &handlers.Server{
 		DB:        conn,
 		Broker:    sse.NewBroker(),
@@ -120,7 +138,7 @@ func main() {
 		// Kode QR meja ditandatangani dengan secret terpisah kalau diisi,
 		// kalau tidak, pakai JWT_SECRET. Mengganti secret ini membuat
 		// semua QR meja lama tidak berlaku dan harus dicetak ulang.
-		TableLinkSecret: getEnv("TABLE_QR_SECRET", jwtSecret),
+		TableLinkSecret: tableSecret,
 		CustomerBaseURL: getEnv("CUSTOMER_BASE_URL", getEnv("PUBLIC_BASE_URL", "http://localhost:5173")),
 		// Foto menu hasil upload disimpan di folder ini (tidak masuk Git).
 		UploadDir: getEnv("UPLOAD_DIR", "uploads"),
@@ -128,9 +146,6 @@ func main() {
 	if err := os.MkdirAll(srv.UploadDir, 0o755); err != nil {
 		logger.Error("gagal menyiapkan folder upload", "error", err)
 		os.Exit(1)
-	}
-	if srv.JWTSecret == "ganti-secret-ini-di-env" {
-		logger.Warn("JWT_SECRET masih default! Isi JWT_SECRET di .env sebelum dipakai beneran.")
 	}
 
 	mux := http.NewServeMux()
@@ -284,4 +299,20 @@ func loadEnvFile(path string) {
 			_ = os.Setenv(key, value)
 		}
 	}
+}
+
+// strongSecret: minimal 32 karakter dan bukan nilai contoh/default
+// yang tertulis di repo. Panjang saja tidak membuktikan acak, tapi
+// menutup jalur fail-open secret kosong/default.
+func strongSecret(s string) bool {
+	if len(s) < 32 {
+		return false
+	}
+	lower := strings.ToLower(s)
+	for _, bad := range []string{"ganti-secret", "ganti-dengan", "secret-ini", "contoh", "example", "password", "123456"} {
+		if strings.Contains(lower, bad) {
+			return false
+		}
+	}
+	return true
 }

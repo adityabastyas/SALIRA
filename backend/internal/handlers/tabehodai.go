@@ -1,8 +1,10 @@
 package handlers
 
 import (
+	"database/sql"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"time"
 
@@ -57,14 +59,41 @@ type TabehodaiSale struct {
 
 // existingTabehodai mengembalikan penjualan tersimpan lengkap dengan
 // item + rincian pajaknya (anti-dobel, tanpa hitung ulang).
-func (s *Server) existingTabehodai(idemKey string) (TabehodaiSale, bool) {
+func tabehodaiPayloadHash(people, price, amountPaid int, items []struct {
+	ProductID int64 `json:"product_id"`
+	Qty       int   `json:"qty"`
+}) string {
+	qtyByID := map[int64]int{}
+	for _, it := range items {
+		qtyByID[it.ProductID] += it.Qty
+	}
+	ids := []int64{}
+	for id := range qtyByID {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	type line struct {
+		ProductID int64 `json:"product_id"`
+		Qty       int   `json:"qty"`
+	}
+	lines := []line{}
+	for _, id := range ids {
+		lines = append(lines, line{id, qtyByID[id]})
+	}
+	return payloadHash(map[string]any{"people": people, "price": price, "amount_paid": amountPaid, "items": lines})
+}
+
+func (s *Server) existingTabehodai(idemKey, hash string) (TabehodaiSale, bool, bool) {
 	var ex TabehodaiSale
-	var breakdownRaw string
+	var breakdownRaw, storedHash string
 	var included, enabled int
-	err := s.DB.QueryRow(`SELECT id, code, people, price_per_person, subtotal, extras_subtotal, tax_amount, tax_percent, tax_enabled, tax_included, tax_breakdown_json, total, amount_paid, change_amount, started_at, ends_at, created_at FROM tabehodai_sales WHERE idempotency_key = ?`, idemKey).
-		Scan(&ex.ID, &ex.Code, &ex.People, &ex.PricePerPerson, &ex.Subtotal, &ex.ExtrasSubtotal, &ex.TaxAmount, &ex.TaxPercent, &enabled, &included, &breakdownRaw, &ex.Total, &ex.AmountPaid, &ex.Change, &ex.StartedAt, &ex.EndsAt, &ex.CreatedAt)
+	err := s.DB.QueryRow(`SELECT id, code, people, price_per_person, subtotal, extras_subtotal, tax_amount, tax_percent, tax_enabled, tax_included, tax_breakdown_json, total, amount_paid, change_amount, started_at, ends_at, created_at, idempotency_hash FROM tabehodai_sales WHERE idempotency_key = ?`, idemKey).
+		Scan(&ex.ID, &ex.Code, &ex.People, &ex.PricePerPerson, &ex.Subtotal, &ex.ExtrasSubtotal, &ex.TaxAmount, &ex.TaxPercent, &enabled, &included, &breakdownRaw, &ex.Total, &ex.AmountPaid, &ex.Change, &ex.StartedAt, &ex.EndsAt, &ex.CreatedAt, &storedHash)
 	if err != nil {
-		return ex, false
+		return ex, false, false
+	}
+	if storedHash != "" && storedHash != hash {
+		return ex, false, true
 	}
 	ex.TaxEnabled = enabled == 1
 	ex.TaxIncluded = included == 1
@@ -84,10 +113,12 @@ func (s *Server) existingTabehodai(idemKey string) (TabehodaiSale, bool) {
 		}
 		rows.Close()
 	}
-	return ex, true
+	return ex, true, false
 }
 
 // POST /api/tabehodai — staf. Daftar + bayar di awal.
+// Atomik: stok extras, baris penjualan, dan item dalam SATU
+// transaksi; gagal di tengah = semua batal, stok tidak bocor.
 func (s *Server) CreateTabehodai(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		People         int    `json:"people"`
@@ -107,7 +138,11 @@ func (s *Server) CreateTabehodai(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, idemKeyRequiredMsg)
 		return
 	}
-	if ex, ok := s.existingTabehodai(body.IdemKey); ok {
+	hash := tabehodaiPayloadHash(body.People, body.PricePerPerson, body.AmountPaid, body.Items)
+	if ex, ok, mismatch := s.existingTabehodai(body.IdemKey, hash); mismatch {
+		writeError(w, http.StatusConflict, idemPayloadMismatchMsg)
+		return
+	} else if ok {
 		writeJSON(w, http.StatusCreated, ex)
 		return
 	}
@@ -123,42 +158,64 @@ func (s *Server) CreateTabehodai(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "harga per orang tidak valid")
 		return
 	}
-
-	cfg := s.taxConfig()
-	// Barang tambahan: harga dan stok dari database, bukan dari kasir.
-	items := []TabehodaiItem{}
-	extras := 0
-	type stockDec struct {
-		id  int64
-		qty int
-	}
-	decs := []stockDec{}
+	// Gabungkan extras produk yang sama dulu: cek stok atas jumlah
+	// gabungan, bukan per baris (oversell lewat baris kembar).
+	qtyByID := map[int64]int{}
+	order := []int64{}
 	for _, it := range body.Items {
 		if it.Qty < 1 || it.Qty > 999 {
 			writeError(w, http.StatusBadRequest, "jumlah barang tambahan tidak valid")
 			return
 		}
+		if _, seen := qtyByID[it.ProductID]; !seen {
+			order = append(order, it.ProductID)
+		}
+		qtyByID[it.ProductID] += it.Qty
+		if qtyByID[it.ProductID] > 999 {
+			writeError(w, http.StatusBadRequest, "jumlah barang tambahan tidak valid")
+			return
+		}
+	}
+
+	cfg := s.taxConfig()
+	tx, err := s.DB.Begin()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "gagal memulai transaksi tabehodai")
+		return
+	}
+	defer tx.Rollback()
+
+	items := []TabehodaiItem{}
+	extras := 0
+	for _, pid := range order {
+		qty := qtyByID[pid]
 		var name, rateType string
 		var p, stock, active int
-		err := s.DB.QueryRow("SELECT name, price, stock, is_active, tax_rate_type FROM shop_products WHERE id = ?", it.ProductID).
+		err := tx.QueryRow("SELECT name, price, stock, is_active, tax_rate_type FROM shop_products WHERE id = ?", pid).
 			Scan(&name, &p, &stock, &active, &rateType)
-		if err != nil || active != 1 {
+		if err == sql.ErrNoRows || active != 1 {
 			writeError(w, http.StatusBadRequest, "produk toko tidak ditemukan")
 			return
 		}
-		if stock >= 0 && stock < it.Qty {
-			writeError(w, http.StatusBadRequest, "stok "+name+" tidak cukup")
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "gagal membaca produk toko")
 			return
 		}
-		items = append(items, TabehodaiItem{ProductID: it.ProductID, Name: name, Price: p, Qty: it.Qty, Subtotal: p * it.Qty, TaxRateType: rateType, TaxPercent: cfg.percentFor(rateType)})
-		extras += p * it.Qty
 		if stock >= 0 {
-			decs = append(decs, stockDec{it.ProductID, it.Qty})
+			res, err := tx.Exec("UPDATE shop_products SET stock = stock - ? WHERE id = ? AND stock >= ?", qty, pid, qty)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "gagal mengurangi stok")
+				return
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				writeError(w, http.StatusBadRequest, "stok "+name+" tidak cukup")
+				return
+			}
 		}
+		items = append(items, TabehodaiItem{ProductID: pid, Name: name, Price: p, Qty: qty, Subtotal: p * qty, TaxRateType: rateType, TaxPercent: cfg.percentFor(rateType)})
+		extras += p * qty
 	}
-	// Tabehodai sendiri TANPA pajak dua mode (keputusan lama):
-	// harga per orang tidak masuk kelompok pajak. Extras toko
-	// kena tarifnya masing-masing per kelompok.
+	// Tabehodai sendiri TANPA pajak dua mode (keputusan lama).
 	base := body.People * price
 	parts := []db.TaxGroup{}
 	for _, it := range items {
@@ -174,35 +231,25 @@ func (s *Server) CreateTabehodai(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	for _, d := range decs {
-		if _, err := s.DB.Exec("UPDATE shop_products SET stock = stock - ? WHERE id = ? AND stock >= ?", d.qty, d.id, d.qty); err != nil {
-			writeError(w, http.StatusInternalServerError, "gagal mengurangi stok")
-			return
-		}
-	}
 	now := time.Now()
 	started := now.Format(time.RFC3339)
 	ends := now.Add(tabehodaiMinutes * time.Minute).Format(time.RFC3339)
-	// Kode dari id terbesar, bukan jumlah baris: sesudah history
-	// dihapus, jumlah baris turun dan kode bisa bentrok.
 	var maxID int64
-	_ = s.DB.QueryRow("SELECT COALESCE(MAX(id), 0) FROM tabehodai_sales").Scan(&maxID)
+	_ = tx.QueryRow("SELECT COALESCE(MAX(id), 0) FROM tabehodai_sales").Scan(&maxID)
 	code := fmt.Sprintf("SLR-H-%03d", maxID+1)
-	res, err := s.DB.Exec(
-		`INSERT INTO tabehodai_sales(code, people, price_per_person, total, amount_paid, change_amount, cashier_id, started_at, ends_at, created_at, idempotency_key, subtotal, extras_subtotal, tax_amount, tax_percent, tax_enabled, tax_included, tax_breakdown_json)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	res, err := tx.Exec(
+		`INSERT INTO tabehodai_sales(code, people, price_per_person, total, amount_paid, change_amount, cashier_id, started_at, ends_at, created_at, idempotency_key, subtotal, extras_subtotal, tax_amount, tax_percent, tax_enabled, tax_included, tax_breakdown_json, idempotency_hash)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		code, body.People, price, total, body.AmountPaid, body.AmountPaid-total,
 		currentUser(r).ID, started, ends, nowStr(), nullStr(body.IdemKey),
-		subtotal, extras, taxAmount, taxPercent, boolInt(cfg.Enabled), boolInt(taxIncluded), breakdownJSON(groups))
+		subtotal, extras, taxAmount, taxPercent, boolInt(cfg.Enabled), boolInt(taxIncluded), breakdownJSON(groups), hash)
 	if err != nil {
+		_ = tx.Rollback()
 		if isUniqueErr(err) {
-			// Request bersamaan dengan kunci yang sama sudah
-			// tercatat: kembalikan stok yang barusan dikurangi
-			// di request ini, lalu kembalikan sale yang ada.
-			for _, d := range decs {
-				_, _ = s.DB.Exec("UPDATE shop_products SET stock = stock + ? WHERE id = ? AND stock >= 0", d.qty, d.id)
-			}
-			if ex, ok := s.existingTabehodai(body.IdemKey); ok {
+			if ex, ok, mismatch := s.existingTabehodai(body.IdemKey, hash); mismatch {
+				writeError(w, http.StatusConflict, idemPayloadMismatchMsg)
+				return
+			} else if ok {
 				writeJSON(w, http.StatusCreated, ex)
 				return
 			}
@@ -212,11 +259,22 @@ func (s *Server) CreateTabehodai(w http.ResponseWriter, r *http.Request) {
 	}
 	id, _ := res.LastInsertId()
 	for _, it := range items {
-		_, _ = s.DB.Exec(`INSERT INTO tabehodai_items(sale_id, product_id, name, price, qty, subtotal, tax_rate_type, tax_percent_snapshot) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, it.ProductID, it.Name, it.Price, it.Qty, it.Subtotal, it.TaxRateType, it.TaxPercent)
+		if _, err := tx.Exec(`INSERT INTO tabehodai_items(sale_id, product_id, name, price, qty, subtotal, tax_rate_type, tax_percent_snapshot) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, it.ProductID, it.Name, it.Price, it.Qty, it.Subtotal, it.TaxRateType, it.TaxPercent); err != nil {
+			writeError(w, http.StatusInternalServerError, "gagal menyimpan item tabehodai")
+			return
+		}
 	}
-	// Harga terakhir jadi bawaan berikutnya.
-	_ = db.SetSetting(s.DB, "tabehodai_price", strconv.Itoa(price))
+	// Harga terakhir jadi bawaan berikutnya, dalam transaksi yang sama.
+	if _, err := tx.Exec(`INSERT INTO settings(key, value) VALUES('tabehodai_price', ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, strconv.Itoa(price)); err != nil {
+		writeError(w, http.StatusInternalServerError, "gagal menyimpan harga tabehodai")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		writeError(w, http.StatusInternalServerError, "gagal menyelesaikan tabehodai")
+		return
+	}
 	sale := TabehodaiSale{ID: id, Code: code, People: body.People, PricePerPerson: price,
 		Items: items, ExtrasSubtotal: extras, Subtotal: subtotal, TaxAmount: taxAmount, TaxPercent: taxPercent, TaxIncluded: taxIncluded, TaxEnabled: cfg.Enabled, TaxBreakdown: groups,
 		Total: total, AmountPaid: body.AmountPaid, Change: body.AmountPaid - total,

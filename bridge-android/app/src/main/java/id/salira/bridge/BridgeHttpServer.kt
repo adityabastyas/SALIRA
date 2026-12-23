@@ -56,19 +56,38 @@ class BridgeHttpServer(
 
     fun isRunning(): Boolean = running
 
-    private fun corsHeaders(): LinkedHashMap<String, String> = linkedMapOf(
-        "Access-Control-Allow-Origin" to "*",
-        "Access-Control-Allow-Methods" to "GET, POST, OPTIONS",
-        "Access-Control-Allow-Headers" to "Content-Type",
-        "Access-Control-Max-Age" to "86400",
-        "Access-Control-Allow-Private-Network" to "true",
-    )
+    // Hanya halaman Salira sendiri yang boleh memerintah bridge:
+    // Origin produksi + localhost/127.0.0.1 untuk tes lokal, DAN
+    // header khusus X-Salira-Bridge (memicu preflight, jadi situs
+    // lain tidak bisa mengirimnya diam-diam). Tanpa Origin hanya
+    // aplikasi bridge sendiri (tes cetak) dengan header yang sama.
+    // Batasnya: aplikasi lokal non-browser di tablet bisa meniru
+    // header ini; ini menutup situs web, bukan app lokal jahat.
+    private fun allowedOrigin(origin: String?): Boolean {
+        if (origin.isNullOrBlank()) return true
+        if (origin == "https://salirajapan.my.id") return true
+        return Regex("^https?://(localhost|127\\.0\\.0\\.1)(:\\d+)?$").matches(origin)
+    }
 
-    private fun respond(out: OutputStream, status: Int, reason: String, json: String?) {
+    private fun corsHeaders(origin: String?): LinkedHashMap<String, String> {
+        val headers = linkedMapOf(
+            "Access-Control-Allow-Methods" to "GET, POST, OPTIONS",
+            "Access-Control-Allow-Headers" to "Content-Type, X-Salira-Bridge",
+            "Access-Control-Max-Age" to "86400",
+            "Access-Control-Allow-Private-Network" to "true",
+            "Vary" to "Origin",
+        )
+        if (!origin.isNullOrBlank() && allowedOrigin(origin)) {
+            headers["Access-Control-Allow-Origin"] = origin
+        }
+        return headers
+    }
+
+    private fun respond(out: OutputStream, status: Int, reason: String, json: String?, origin: String? = null) {
         val body = (json ?: "").toByteArray(StandardCharsets.UTF_8)
         val head = StringBuilder()
         head.append("HTTP/1.1 $status $reason\r\n")
-        for ((k, v) in corsHeaders()) head.append("$k: $v\r\n")
+        for ((k, v) in corsHeaders(origin)) head.append("$k: $v\r\n")
         head.append("Content-Type: application/json; charset=utf-8\r\n")
         head.append("Content-Length: ${body.size}\r\n")
         head.append("Connection: close\r\n\r\n")
@@ -119,19 +138,34 @@ class BridgeHttpServer(
             val method = parts[0].uppercase()
             val path = parts[1].substringBefore("?")
             var contentLength = 0
+            val reqHeaders = mutableMapOf<String, String>()
             for (line in headerLines.drop(1)) {
                 val idx = line.indexOf(':')
-                if (idx > 0 && line.substring(0, idx).trim().equals("Content-Length", ignoreCase = true)) {
-                    contentLength = line.substring(idx + 1).trim().toIntOrNull() ?: 0
+                if (idx > 0) {
+                    val name = line.substring(0, idx).trim().lowercase()
+                    val value = line.substring(idx + 1).trim()
+                    reqHeaders[name] = value
+                    if (name == "content-length") contentLength = value.toIntOrNull() ?: 0
                 }
             }
+            val origin = reqHeaders["origin"]
             val out = client.getOutputStream()
+            if (!allowedOrigin(origin)) {
+                respond(out, 403, "Forbidden",
+                    JSONObject().put("error", "origin_not_allowed").toString(), origin)
+                return
+            }
             if (method == "OPTIONS") {
-                respond(out, 204, "No Content", "")
+                respond(out, 204, "No Content", "", origin)
+                return
+            }
+            if (reqHeaders["x-salira-bridge"] != "1") {
+                respond(out, 403, "Forbidden",
+                    JSONObject().put("error", "bridge_header_required").toString(), origin)
                 return
             }
             if (method == "GET" && path == "/status") {
-                respond(out, 200, "OK", statusJson())
+                respond(out, 200, "OK", statusJson(), origin)
                 return
             }
             if (method == "POST" && path == "/print") {
@@ -144,10 +178,10 @@ class BridgeHttpServer(
                 }
                 val body = String(bodyBytes, 0, read, StandardCharsets.UTF_8)
                 val (status, reason, json) = handlePrint(body)
-                respond(out, status, reason, json)
+                respond(out, status, reason, json, origin)
                 return
             }
-            respond(out, 404, "Not Found", JSONObject().put("error", "not_found").toString())
+            respond(out, 404, "Not Found", JSONObject().put("error", "not_found").toString(), origin)
         } catch (e: Exception) {
             BridgeLog.add("Koneksi gagal: ${e.message}")
             try {

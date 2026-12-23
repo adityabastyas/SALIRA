@@ -84,7 +84,7 @@ function taxBreakdownOf(bill, payment) {
 function taxLinesHtml(bill, payment, taxIncluded) {
   const groups = taxBreakdownOf(bill, payment)
   if (groups.length === 0) return ''
-  const lines = groups.map((g) => taxIncluded
+  const lines = groups.map((g) => (g.tax_included ?? taxIncluded)
     ? `<p>(${g.percent}%対象 ${formatYen(g.subtotal)} 内消費税${g.percent}% ${formatYen(g.tax_amount)})</p>`
     : `<p>${g.percent}%対象 ${formatYen(g.subtotal)} 消費税${g.percent}%: ${formatYen(g.tax_amount)}</p>`)
   if (groups.some((g) => g.rate_type === 'reduced')) lines.push('<p>※は軽減税率対象</p>')
@@ -330,7 +330,7 @@ function bridgeReceiptPayload(bill, payment, paymentTimeLabel, opts) {
     tax_enabled: Boolean(payment.tax_enabled ?? bill.tax_enabled ?? false),
     tax_included: Boolean(payment.tax_included ?? bill.tax_included ?? false),
     tax_amount: taxAmount,
-    tax_breakdown: taxBreakdownOf(bill, payment).map((g) => ({
+    tax_breakdown: taxBreakdownOf(bill, payment).map((g) => ({ tax_included: Boolean(g.tax_included ?? payment.tax_included ?? bill.tax_included),
       rate_type: g.rate_type || 'standard', percent: Number(g.percent || 0),
       subtotal: Number(g.subtotal || 0), tax_amount: Number(g.tax_amount || 0),
       formatted_subtotal: formatYen(g.subtotal || 0), formatted_tax_amount: formatYen(g.tax_amount || 0),

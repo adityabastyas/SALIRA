@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 
 	"salira-backend/internal/db"
@@ -101,13 +102,15 @@ func (s *Server) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "aplikasi masih dalam perbaikan, belum bisa memesan")
 		return
 	}
-	order, err := s.createOrder(body, "customer", true)
+	order, duplicate, err := s.createOrder(body, "customer", true)
 	if err != nil {
 		status, msg := orderErr(err)
 		writeError(w, status, msg)
 		return
 	}
-	s.Broker.Publish("order_created", order)
+	if !duplicate {
+		s.Broker.Publish("order_created", order)
+	}
 	writeJSON(w, http.StatusCreated, order)
 }
 
@@ -123,13 +126,15 @@ func (s *Server) CreateManualOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	order, err := s.createOrder(body.createOrderInput, "kasir_manual", body.SendToKitchen)
+	order, duplicate, err := s.createOrder(body.createOrderInput, "kasir_manual", body.SendToKitchen)
 	if err != nil {
 		status, msg := orderErr(err)
 		writeError(w, status, msg)
 		return
 	}
-	s.Broker.Publish("order_created", order)
+	if !duplicate {
+		s.Broker.Publish("order_created", order)
+	}
 	writeJSON(w, http.StatusCreated, order)
 }
 
@@ -156,6 +161,8 @@ func (s *Server) checkTableKey(tableID int64, key string) error {
 func orderErr(err error) (int, string) {
 	msg := err.Error()
 	switch {
+	case strings.Contains(msg, "kunci anti-dobel sudah dipakai"):
+		return http.StatusConflict, msg
 	case strings.Contains(msg, "meja tidak ditemukan"), strings.Contains(msg, "link meja tidak valid"):
 		return http.StatusNotFound, msg
 	case strings.Contains(msg, "stok"), strings.Contains(msg, "menu tidak"),
@@ -172,18 +179,59 @@ func orderErr(err error) (int, string) {
 
 // createOrder adalah inti pembuatan pesanan, dipakai pelanggan & kasir manual.
 // sendToKitchen=false hanya untuk pesanan manual yang langsung siap dibayar.
-func (s *Server) createOrder(body createOrderInput, source string, sendToKitchen bool) (*Order, error) {
-	if body.IdemKey == "" {
-		return nil, fmt.Errorf("%s", idemKeyRequiredMsg)
+// orderPayloadHash mengikat kunci anti-dobel ke isi pesanan.
+func orderPayloadHash(body createOrderInput, source string, sendToKitchen bool) string {
+	type item struct {
+		MenuID  int64   `json:"menu_id"`
+		Qty     int     `json:"qty"`
+		Note    string  `json:"note"`
+		Options []int64 `json:"options"`
 	}
-	{
-		var eid int64
-		if err := s.DB.QueryRow("SELECT id FROM orders WHERE idempotency_key = ?", body.IdemKey).Scan(&eid); err == nil {
-			return s.getOrder(eid)
-		}
+	items := []item{}
+	for _, it := range body.Items {
+		opts := it.optionIDs()
+		sort.Slice(opts, func(i, j int) bool { return opts[i] < opts[j] })
+		items = append(items, item{it.MenuID, it.Qty, it.Note, opts})
+	}
+	return payloadHash(map[string]any{
+		"table_id": body.TableID, "source": source,
+		"send_to_kitchen": sendToKitchen, "note": body.Note, "items": items,
+	})
+}
+
+// existingOrderByKey: order lama untuk kunci ini, atau error 409
+// kalau kunci yang sama dipakai payload berbeda. Hash kosong =
+// baris lama sebelum hash ada, diterima sebagai duplikat.
+func (s *Server) existingOrderByKey(key, hash string) (*Order, bool, error) {
+	var eid int64
+	var storedHash string
+	err := s.DB.QueryRow("SELECT id, idempotency_hash FROM orders WHERE idempotency_key = ?", key).Scan(&eid, &storedHash)
+	if err == sql.ErrNoRows {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if storedHash != "" && storedHash != hash {
+		return nil, false, fmt.Errorf("%s", idemPayloadMismatchMsg)
+	}
+	order, err := s.getOrder(eid)
+	return order, true, err
+}
+
+func (s *Server) createOrder(body createOrderInput, source string, sendToKitchen bool) (*Order, bool, error) {
+	if body.IdemKey == "" {
+		return nil, false, fmt.Errorf("%s", idemKeyRequiredMsg)
+	}
+	hash := orderPayloadHash(body, source, sendToKitchen)
+	if order, dup, err := s.existingOrderByKey(body.IdemKey, hash); err != nil || dup {
+		return order, dup, err
 	}
 	if body.TableID == 0 || len(body.Items) == 0 {
-		return nil, fmt.Errorf("table_id dan item kosong tidak boleh: isi meja dan minimal 1 menu")
+		return nil, false, fmt.Errorf("table_id dan item kosong tidak boleh: isi meja dan minimal 1 menu")
+	}
+	if len(body.Items) > 100 {
+		return nil, false, fmt.Errorf("qty item terlalu banyak dalam satu pesanan")
 	}
 
 	// Pajak hanya dari pengaturan Admin; override di request
@@ -194,22 +242,22 @@ func (s *Server) createOrder(body createOrderInput, source string, sendToKitchen
 
 	// Ulangi sampai bill_code unik (jarang bentrok, tapi aman untuk demo).
 	for attempt := 0; attempt < 5; attempt++ {
-		order, err := s.createOrderOnce(body, source, sendToKitchen, cfg)
+		order, err := s.createOrderOnce(body, source, sendToKitchen, cfg, hash)
 		if err != nil && isUniqueErr(err) {
 			// Bentrok bisa dari kunci anti-dobel (request bersamaan
-			// yang sama): kembalikan order yang sudah tercatat.
-			var eid int64
-			if qerr := s.DB.QueryRow("SELECT id FROM orders WHERE idempotency_key = ?", body.IdemKey).Scan(&eid); qerr == nil {
-				return s.getOrder(eid)
+			// yang sama): kembalikan order yang sudah tercatat,
+			// atau 409 kalau payload-nya berbeda.
+			if existing, dup, qerr := s.existingOrderByKey(body.IdemKey, hash); qerr != nil || dup {
+				return existing, dup, qerr
 			}
 			continue // bentrok bill_code: coba nomor berikutnya
 		}
-		return order, err
+		return order, false, err
 	}
-	return nil, fmt.Errorf("gagal membuat bill_code unik, coba lagi")
+	return nil, false, fmt.Errorf("gagal membuat bill_code unik, coba lagi")
 }
 
-func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKitchen bool, cfg taxConfig) (*Order, error) {
+func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKitchen bool, cfg taxConfig, hash string) (*Order, error) {
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return nil, err
@@ -256,8 +304,8 @@ func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKit
 		qtyByMenu[item.MenuID] += item.Qty
 	}
 	for _, item := range body.Items {
-		if item.Qty <= 0 {
-			return nil, fmt.Errorf("qty harus lebih dari 0")
+		if item.Qty <= 0 || item.Qty > 99 {
+			return nil, fmt.Errorf("qty harus 1-99 per item")
 		}
 		var menu struct {
 			Name     string
@@ -288,18 +336,25 @@ func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKit
 
 		unitPrice := menu.Price
 		var variantList []map[string]any
+		seenOption := map[int64]bool{}
+		seenGroup := map[int64]bool{}
 		for _, optID := range item.optionIDs() {
+			if seenOption[optID] {
+				continue // option_id berulang tidak dihitung berkali-kali
+			}
+			seenOption[optID] = true
 			var opt struct {
+				VariantID   int64
 				VariantName string
 				OptionName  string
 				Delta       int
 				MenuID      int64
 			}
 			err := tx.QueryRow(
-				`SELECT v.name, vo.name, vo.price_delta, v.menu_id
+				`SELECT v.id, v.name, vo.name, vo.price_delta, v.menu_id
 				 FROM variant_options vo JOIN variants v ON v.id = vo.variant_id
 				 WHERE vo.id = ?`, optID,
-			).Scan(&opt.VariantName, &opt.OptionName, &opt.Delta, &opt.MenuID)
+			).Scan(&opt.VariantID, &opt.VariantName, &opt.OptionName, &opt.Delta, &opt.MenuID)
 			if err == sql.ErrNoRows {
 				return nil, fmt.Errorf("varian tidak ditemukan (option id %d)", optID)
 			} else if err != nil {
@@ -308,6 +363,10 @@ func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKit
 			if opt.MenuID != item.MenuID {
 				return nil, fmt.Errorf("varian %s bukan varian dari %s", opt.OptionName, menu.Name)
 			}
+			if seenGroup[opt.VariantID] {
+				return nil, fmt.Errorf("varian %s hanya boleh dipilih satu", opt.VariantName)
+			}
+			seenGroup[opt.VariantID] = true
 			unitPrice += opt.Delta
 			variantList = append(variantList, map[string]any{
 				"variant": opt.VariantName, "option": opt.OptionName, "price_delta": opt.Delta,
@@ -315,6 +374,9 @@ func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKit
 		}
 		if variantList == nil {
 			variantList = []map[string]any{}
+		}
+		if unitPrice < 0 {
+			return nil, fmt.Errorf("varian membuat harga %s negatif", menu.Name)
 		}
 		itemSubtotal := unitPrice * item.Qty
 		subtotal += itemSubtotal
@@ -344,9 +406,9 @@ func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKit
 
 	now := nowStr()
 	res, err := tx.Exec(
-		`INSERT INTO orders(bill_code, table_id, source, status, subtotal, tax_percent, tax_enabled, tax_amount, total, note, created_at, idempotency_key, tax_breakdown_json, tax_included)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		billCode, body.TableID, source, status, subtotal, cfg.Percent, taxEnabledInt, taxAmount, total, body.Note, now, nullStr(body.IdemKey), breakdownJSON(groups), taxIncludedInt)
+		`INSERT INTO orders(bill_code, table_id, source, status, subtotal, tax_percent, tax_enabled, tax_amount, total, note, created_at, idempotency_key, tax_breakdown_json, tax_included, idempotency_hash)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		billCode, body.TableID, source, status, subtotal, cfg.Percent, taxEnabledInt, taxAmount, total, body.Note, now, nullStr(body.IdemKey), breakdownJSON(groups), taxIncludedInt, hash)
 	if err != nil {
 		return nil, err
 	}
@@ -389,12 +451,21 @@ func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKit
 	return order, nil
 }
 
+// queryer: *sql.DB atau *sql.Tx, supaya hitung tagihan bisa jalan
+// di dalam transaksi pembayaran yang sama.
+type queryer interface {
+	QueryRow(query string, args ...any) *sql.Row
+	Query(query string, args ...any) (*sql.Rows, error)
+}
+
 // getOrder mengambil satu order lengkap dengan item-itemnya.
-func (s *Server) getOrder(id int64) (*Order, error) {
+func (s *Server) getOrder(id int64) (*Order, error) { return s.getOrderQ(s.DB, id) }
+
+func (s *Server) getOrderQ(q queryer, id int64) (*Order, error) {
 	var o Order
 	var taxEnabledInt, taxIncludedInt int
 	var breakdownRaw string
-	err := s.DB.QueryRow(
+	err := q.QueryRow(
 		`SELECT o.id, o.bill_code, o.table_id, t.number, o.source, o.status, o.subtotal,
 		        o.tax_percent, o.tax_enabled, o.tax_amount, o.total, o.note, o.created_at, o.paid_at, o.tax_breakdown_json, o.tax_included
 		 FROM orders o JOIN tables t ON t.id = o.table_id WHERE o.id = ?`, id,
@@ -412,12 +483,16 @@ func (s *Server) getOrder(id int64) (*Order, error) {
 		// Order lama sebelum dua tarif: satu kelompok tarif lama.
 		o.TaxBreakdown = []db.TaxGroup{{RateType: "standard", Percent: o.TaxPercent, Subtotal: o.Subtotal, TaxAmount: o.TaxAmount}}
 	}
-	o.Items = s.loadOrderItems(id)
+	o.Items = s.loadOrderItemsQ(q, id)
 	return &o, nil
 }
 
 func (s *Server) loadOrderItems(orderID int64) []OrderItem {
-	rows, err := s.DB.Query(
+	return s.loadOrderItemsQ(s.DB, orderID)
+}
+
+func (s *Server) loadOrderItemsQ(q queryer, orderID int64) []OrderItem {
+	rows, err := q.Query(
 		"SELECT id, menu_id, name_snapshot, price_snapshot, qty, variants_json, note, subtotal, tax_rate_type, tax_percent_snapshot FROM order_items WHERE order_id = ? ORDER BY id",
 		orderID)
 	if err != nil {

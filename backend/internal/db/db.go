@@ -184,10 +184,11 @@ func CalcTaxTotal(subtotal, percent int, enabled, excluded bool) (taxAmount, tot
 // Disimpan sebagai JSON di transaksi supaya cetak ulang History tidak
 // menghitung ulang dari pengaturan Admin yang sudah berubah.
 type TaxGroup struct {
-	RateType  string `json:"rate_type"` // standard | reduced
-	Percent   int    `json:"percent"`
-	Subtotal  int    `json:"subtotal"`
-	TaxAmount int    `json:"tax_amount"`
+	RateType    string `json:"rate_type"` // standard | reduced
+	Percent     int    `json:"percent"`
+	Subtotal    int    `json:"subtotal"`
+	TaxAmount   int    `json:"tax_amount"`
+	TaxIncluded bool   `json:"tax_included,omitempty"`
 }
 
 // CalcTaxGroups menghitung pajak per kelompok tarif. Item dengan
@@ -204,9 +205,9 @@ func CalcTaxGroups(inputs []TaxGroup, enabled, excluded bool) (groups []TaxGroup
 		if in.RateType != "reduced" {
 			in.RateType = "standard"
 		}
-		key := in.RateType + "/" + fmt.Sprint(in.Percent)
+		key := in.RateType + "/" + fmt.Sprint(in.Percent) + "/" + fmt.Sprint(!excluded)
 		if _, ok := merged[key]; !ok {
-			g := TaxGroup{RateType: in.RateType, Percent: in.Percent}
+			g := TaxGroup{RateType: in.RateType, Percent: in.Percent, TaxIncluded: !excluded}
 			merged[key] = &g
 			order = append(order, key)
 		}
@@ -274,6 +275,12 @@ func EnsureIdempotencyColumns(conn *sql.DB) error {
 	for _, table := range []string{"shop_sales", "tabehodai_sales", "orders"} {
 		if err := ensureColumn(conn, table, "idempotency_key",
 			"ALTER TABLE "+table+" ADD COLUMN idempotency_key TEXT"); err != nil {
+			return err
+		}
+		// Hash payload: kunci sama tapi isi transaksi beda harus
+		// ditolak, bukan mengembalikan transaksi lama.
+		if err := ensureColumn(conn, table, "idempotency_hash",
+			"ALTER TABLE "+table+" ADD COLUMN idempotency_hash TEXT NOT NULL DEFAULT ''"); err != nil {
 			return err
 		}
 		if _, err := conn.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_" + table +

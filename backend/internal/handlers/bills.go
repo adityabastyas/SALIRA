@@ -29,15 +29,21 @@ type Bill struct {
 }
 
 // computeBill menghitung tagihan meja dari order yang belum lunas.
-// Tax dihitung ulang dari settings saat ini, supaya perubahan Tax oleh admin
-// langsung tercermin sebelum pembayaran. Override kasir diterapkan di PayBill.
+// Pajak memakai SNAPSHOT saat checkout tiap order (persen, mode,
+// rincian tersimpan), bukan pengaturan Admin saat bayar: mengubah
+// pajak di tengah tamu makan tidak mengubah total yang sudah
+// dilihat pelanggan. Total tagihan = jumlah total order.
 func (s *Server) computeBill(tableID int64) (*Bill, error) {
+	return s.computeBillQ(s.DB, tableID)
+}
+
+func (s *Server) computeBillQ(q queryer, tableID int64) (*Bill, error) {
 	var tableNumber, finished int
-	if err := s.DB.QueryRow("SELECT number, finished FROM tables WHERE id = ?", tableID).Scan(&tableNumber, &finished); err != nil {
+	if err := q.QueryRow("SELECT number, finished FROM tables WHERE id = ?", tableID).Scan(&tableNumber, &finished); err != nil {
 		return nil, err
 	}
-	rows, err := s.DB.Query(
-		"SELECT id FROM orders WHERE table_id = ? AND status IN ('baru','dimasak','siap') ORDER BY created_at ASC", tableID)
+	rows, err := q.Query(
+		"SELECT id FROM orders WHERE table_id = ? AND status IN ('baru','dimasak','siap') ORDER BY created_at ASC, id ASC", tableID)
 	if err != nil {
 		return nil, err
 	}
@@ -49,28 +55,59 @@ func (s *Server) computeBill(tableID int64) (*Bill, error) {
 		}
 	}
 	rows.Close()
-	bill := &Bill{TableID: tableID, TableNumber: tableNumber, Orders: []*Order{}, Finished: finished == 1}
+	bill := &Bill{TableID: tableID, TableNumber: tableNumber, Orders: []*Order{}, Finished: finished == 1, TaxLabel: "Pajak konsumsi"}
+	merged := map[string]*db.TaxGroup{}
+	order := []string{}
+	allIncluded := true
+	anyTax := false
 	for _, id := range ids {
-		o, err := s.getOrder(id)
+		o, err := s.getOrderQ(q, id)
 		if err != nil {
 			continue
 		}
 		bill.Orders = append(bill.Orders, o)
 		bill.Subtotal += o.Subtotal
-		bill.BillCode = o.BillCode // kode terakhir = yang terbaru
+		bill.TaxAmount += o.TaxAmount
+		bill.Total += o.Total
+		bill.BillCode = o.BillCode
+		bill.TaxPercent = o.TaxPercent
+		if o.TaxEnabled {
+			bill.TaxEnabled = true
+			anyTax = true
+			if !o.TaxIncluded {
+				allIncluded = false
+			}
+		}
+		for _, g := range o.TaxBreakdown {
+			if g.Subtotal == 0 {
+				continue
+			}
+			// Rincian lama tanpa penanda mode: pakai mode order-nya.
+			if !g.TaxIncluded && o.TaxIncluded {
+				g.TaxIncluded = true
+			}
+			key := g.RateType + "/" + fmt.Sprint(g.Percent) + "/" + fmt.Sprint(g.TaxIncluded)
+			if _, ok := merged[key]; !ok {
+				gg := db.TaxGroup{RateType: g.RateType, Percent: g.Percent, TaxIncluded: g.TaxIncluded}
+				merged[key] = &gg
+				order = append(order, key)
+			}
+			merged[key].Subtotal += g.Subtotal
+			merged[key].TaxAmount += g.TaxAmount
+		}
 	}
 	if len(bill.Orders) == 0 {
 		return nil, sql.ErrNoRows
 	}
-	parts := []db.TaxGroup{}
-	for _, o := range bill.Orders {
-		for _, it := range o.Items {
-			parts = append(parts, db.TaxGroup{RateType: it.TaxRateType, Subtotal: it.Subtotal})
+	bill.TaxIncluded = anyTax && allIncluded
+	bill.TaxBreakdown = []db.TaxGroup{}
+	for _, want := range []string{"standard", "reduced"} {
+		for _, key := range order {
+			if merged[key].RateType == want {
+				bill.TaxBreakdown = append(bill.TaxBreakdown, *merged[key])
+			}
 		}
 	}
-	var cfg taxConfig
-	bill.TaxBreakdown, bill.TaxAmount, bill.Total, cfg = s.calcTaxGroupsFor(parts)
-	bill.TaxPercent, bill.TaxEnabled, bill.TaxIncluded, bill.TaxLabel = cfg.Percent, cfg.Enabled, !cfg.Excluded, cfg.Label
 	return bill, nil
 }
 
@@ -165,7 +202,22 @@ func (s *Server) PayBill(w http.ResponseWriter, r *http.Request, tableID int64) 
 		return
 	}
 
-	bill, err := s.computeBill(tableID)
+	// expected_total wajib: tab lama tanpa field ini ditolak,
+	// supaya kasir tidak membayar total yang tidak ia lihat.
+	if body.ExpectedTotal == nil {
+		writeError(w, http.StatusBadRequest, idemKeyRequiredMsg)
+		return
+	}
+	// Atomik: tagihan dihitung DI DALAM transaksi pembayaran.
+	// Order yang masuk bersamaan tidak bisa lolos dari tagihan
+	// lalu ikut terhapus status mejanya.
+	tx, err := s.DB.Begin()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "gagal memulai transaksi")
+		return
+	}
+	defer tx.Rollback()
+	bill, err := s.computeBillQ(tx, tableID)
 	if err == sql.ErrNoRows {
 		writeError(w, http.StatusNotFound, "tidak ada tagihan belum dibayar di meja ini")
 		return
@@ -174,13 +226,13 @@ func (s *Server) PayBill(w http.ResponseWriter, r *http.Request, tableID int64) 
 		return
 	}
 
-	// Pajak hanya dari pengaturan Admin. Override kasir di body
+	// Pajak dari snapshot checkout order. Override kasir di body
 	// (tax_percent/tax_enabled dari tab lama) DIABAIKAN.
 	_ = body.TaxPercent
 	_ = body.TaxEnabled
 	taxEnabled, taxPercent := bill.TaxEnabled, bill.TaxPercent
 	taxAmount, total := bill.TaxAmount, bill.Total
-	if body.ExpectedTotal != nil && *body.ExpectedTotal != total {
+	if *body.ExpectedTotal != total {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "tagihan berubah sejak dibuka, periksa lagi totalnya", "total": total})
 		return
 	}
@@ -195,13 +247,6 @@ func (s *Server) PayBill(w http.ResponseWriter, r *http.Request, tableID int64) 
 	}
 	change := body.AmountPaid - total
 	taxNote := body.TaxNote
-
-	tx, err := s.DB.Begin()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "gagal memulai transaksi")
-		return
-	}
-	defer tx.Rollback()
 
 	// Satu baris payment untuk tagihan ini (order_id = order terbaru).
 	latestOrderID := bill.Orders[len(bill.Orders)-1].ID
@@ -403,42 +448,6 @@ func (s *Server) History(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// historyWhere membangun klausa WHERE yang sama untuk membaca dan
-// menghapus history, dari filter ?table= (nomor meja), ?from= dan ?to=
-// (tanggal YYYY-MM-DD, dibandingkan dengan tanggal pembayaran JST (created_at UTC +9 jam)).
-// Tanggal yang formatnya salah ditolak, supaya hapus per rentang tidak
-// diam-diam menghapus di luar rentang yang dimaksud.
-func historyWhere(get func(string) string) (string, []any, error) {
-	where := " WHERE 1=1"
-	args := []any{}
-	if get("table") != "" {
-		var n int
-		if _, err := fmt.Sscan(get("table"), &n); err != nil || n <= 0 {
-			return "", nil, fmt.Errorf("table harus nomor meja")
-		}
-		where += " AND t.number = ?"
-		args = append(args, n)
-	}
-	if get("from") != "" {
-		if _, err := time.Parse("2006-01-02", get("from")); err != nil {
-			return "", nil, fmt.Errorf("from harus tanggal YYYY-MM-DD")
-		}
-		where += " AND substr(datetime(p.created_at, '+9 hours'), 1, 10) >= ?"
-		args = append(args, get("from"))
-	}
-	if get("to") != "" {
-		if _, err := time.Parse("2006-01-02", get("to")); err != nil {
-			return "", nil, fmt.Errorf("to harus tanggal YYYY-MM-DD")
-		}
-		where += " AND substr(datetime(p.created_at, '+9 hours'), 1, 10) <= ?"
-		args = append(args, get("to"))
-	}
-	if get("from") != "" && get("to") != "" && get("from") > get("to") {
-		return "", nil, fmt.Errorf("from tidak boleh lebih besar dari to")
-	}
-	return where, args, nil
-}
-
 // DELETE /api/history/{id} — admin saja. Menghapus SATU catatan
 // pembayaran (per item). Pesanannya tetap tersimpan sebagai lunas —
 // yang hilang hanya baris history pembayarannya — sesuai keputusan
@@ -454,6 +463,10 @@ func (s *Server) DeleteHistoryItem(w http.ResponseWriter, r *http.Request) {
 	query := "DELETE FROM payments WHERE id = ?"
 	target := id
 	if id <= -1000000 {
+		if _, err := s.DB.Exec("DELETE FROM tabehodai_items WHERE sale_id = ?", -1000000-id); err != nil {
+			writeError(w, http.StatusInternalServerError, "gagal menghapus history")
+			return
+		}
 		query = "DELETE FROM tabehodai_sales WHERE id = ?"
 		target = -1000000 - id
 	} else if id < 0 {
@@ -478,61 +491,101 @@ func (s *Server) DeleteHistoryItem(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": n})
 }
 
-// DELETE /api/history?table=&from=&to= — admin saja. Menghapus history
-// pembayaran dalam rentang filter (per hari/minggu/bulan, lewat from/to
-// yang dihitung frontend). Hapus SEMUA history hanya kalau ?scope=all
-// dikirim eksplisit; tanpa filter dan tanpa scope=all ditolak, supaya
-// tidak ada hapus massal yang tidak disengaja. Seperti hapus per item,
-// pesanan tetap tersimpan sebagai lunas.
+// DELETE /api/history — admin saja. Body WAJIB {ids:[payment_id...]}
+// berisi tepat baris yang tampil dan dikonfirmasi admin (maks 500).
+// Backend menghapus tepat ID itu dalam satu transaksi, tidak lebih:
+// filter rentang lama bisa menghapus baris di luar 500 yang tampil.
+// payment_id negatif = toko (-id) / tabehodai (-1000000-id).
 func (s *Server) DeleteHistoryRange(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	get := q.Get
-	where, args, err := historyWhere(get)
+	var body struct {
+		IDs []int64 `json:"ids"`
+	}
+	if err := decodeJSON(r, &body); err != nil || len(body.IDs) == 0 {
+		writeError(w, http.StatusBadRequest, "halaman ini versi lama, refresh halaman dulu lalu ulangi hapus history")
+		return
+	}
+	if len(body.IDs) > 500 {
+		writeError(w, http.StatusBadRequest, "hapus history maksimal 500 baris sekali konfirmasi")
+		return
+	}
+	seen := map[int64]bool{}
+	ids := []int64{}
+	for _, id := range body.IDs {
+		if id == 0 {
+			writeError(w, http.StatusBadRequest, "id history tidak valid")
+			return
+		}
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	tx, err := s.DB.Begin()
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusInternalServerError, "gagal memulai transaksi")
 		return
 	}
-	if get("table") == "" && get("from") == "" && get("to") == "" && get("scope") != "all" {
-		writeError(w, http.StatusBadRequest, "tentukan filter meja/tanggal, atau scope=all untuk menghapus semua history")
-		return
-	}
-	fromClause := `SELECT p.id FROM payments p
-		JOIN orders o ON o.id = p.order_id
-		JOIN tables t ON t.id = o.table_id` + where
+	defer tx.Rollback()
 	var deleted int64
 	var total int
-	if err := s.DB.QueryRow(
-		"SELECT COUNT(*), COALESCE(SUM(p.total), 0) FROM payments p JOIN orders o ON o.id = p.order_id JOIN tables t ON t.id = o.table_id"+where,
-		args...).Scan(&deleted, &total); err != nil {
-		writeError(w, http.StatusInternalServerError, "gagal membaca history")
-		return
+	for _, id := range ids {
+		var rowTotal int
+		var err error
+		switch {
+		case id <= -1000000:
+			saleID := -1000000 - id
+			err = tx.QueryRow("SELECT total FROM tabehodai_sales WHERE id = ?", saleID).Scan(&rowTotal)
+			if err == nil {
+				if _, err = tx.Exec("DELETE FROM tabehodai_items WHERE sale_id = ?", saleID); err == nil {
+					var res sql.Result
+					res, err = tx.Exec("DELETE FROM tabehodai_sales WHERE id = ?", saleID)
+					if err == nil {
+						n, _ := res.RowsAffected()
+						deleted += n
+						if n > 0 {
+							total += rowTotal
+						}
+					}
+				}
+			}
+		case id < 0:
+			saleID := -id
+			err = tx.QueryRow("SELECT total FROM shop_sales WHERE id = ?", saleID).Scan(&rowTotal)
+			if err == nil {
+				if _, err = tx.Exec("DELETE FROM shop_sale_items WHERE sale_id = ?", saleID); err == nil {
+					var res sql.Result
+					res, err = tx.Exec("DELETE FROM shop_sales WHERE id = ?", saleID)
+					if err == nil {
+						n, _ := res.RowsAffected()
+						deleted += n
+						if n > 0 {
+							total += rowTotal
+						}
+					}
+				}
+			}
+		default:
+			err = tx.QueryRow("SELECT total FROM payments WHERE id = ?", id).Scan(&rowTotal)
+			if err == nil {
+				var res sql.Result
+				res, err = tx.Exec("DELETE FROM payments WHERE id = ?", id)
+				if err == nil {
+					n, _ := res.RowsAffected()
+					deleted += n
+					if n > 0 {
+						total += rowTotal
+					}
+				}
+			}
+		}
+		if err != nil && err != sql.ErrNoRows {
+			writeError(w, http.StatusInternalServerError, "gagal menghapus history")
+			return
+		}
 	}
-	if _, err := s.DB.Exec("DELETE FROM payments WHERE id IN ("+fromClause+")", args...); err != nil {
+	if err := tx.Commit(); err != nil {
 		writeError(w, http.StatusInternalServerError, "gagal menghapus history")
 		return
-	}
-	// Toko & tabehodai ikut terhapus per rentang (tanpa filter meja).
-	if get("table") == "" {
-		dateWhere := " WHERE 1=1"
-		dateArgs := []any{}
-		if get("from") != "" {
-			dateWhere += " AND substr(datetime(created_at, '+9 hours'),1,10) >= ?"
-			dateArgs = append(dateArgs, get("from"))
-		}
-		if get("to") != "" {
-			dateWhere += " AND substr(datetime(created_at, '+9 hours'),1,10) <= ?"
-			dateArgs = append(dateArgs, get("to"))
-		}
-		_, _ = s.DB.Exec("DELETE FROM shop_sale_items WHERE sale_id IN (SELECT id FROM shop_sales"+dateWhere+")", dateArgs...)
-		if res, err := s.DB.Exec("DELETE FROM shop_sales"+dateWhere, dateArgs...); err == nil {
-			n, _ := res.RowsAffected()
-			deleted += n
-		}
-		_, _ = s.DB.Exec("DELETE FROM tabehodai_items WHERE sale_id IN (SELECT id FROM tabehodai_sales"+dateWhere+")", dateArgs...)
-		if res, err := s.DB.Exec("DELETE FROM tabehodai_sales"+dateWhere, dateArgs...); err == nil {
-			n, _ := res.RowsAffected()
-			deleted += n
-		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted, "total": total})
 }

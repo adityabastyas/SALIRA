@@ -170,17 +170,17 @@ object EscPos {
             val groups = payload.taxBreakdown.ifEmpty {
                 if (payload.taxEnabled) listOf(TaxGroupLine("standard", payload.taxPercent, payload.subtotal, payload.taxAmount, fa.subtotal, fa.taxAmount)) else emptyList()
             }
-            if (payload.taxEnabled && !payload.taxIncluded) {
-                for (g in groups) {
+            if (payload.taxEnabled) {
+                for (g in groups.filter { !(it.taxIncluded ?: payload.taxIncluded) }) {
                     b.jpLeftRight("${g.percent}%対象 ${g.formattedSubtotal} 消費税${g.percent}%", g.formattedTaxAmount)
                 }
             }
             b.bold(true)
             b.jpLeftRight("合計", fa.total)
             b.bold(false)
-            if (payload.taxEnabled && payload.taxIncluded) {
+            if (payload.taxEnabled) {
                 // Harga sudah termasuk pajak: pajak hanya rincian per tarif.
-                for (g in groups) {
+                for (g in groups.filter { it.taxIncluded ?: payload.taxIncluded }) {
                     b.jpLeftRight("(${g.percent}%対象 ${g.formattedSubtotal} 内消費税${g.percent}%)", g.formattedTaxAmount)
                 }
             }

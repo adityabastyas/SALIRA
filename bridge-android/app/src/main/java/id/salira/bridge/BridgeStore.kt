@@ -93,6 +93,7 @@ data class TaxGroupLine(
     val taxAmount: Int,
     val formattedSubtotal: String,
     val formattedTaxAmount: String,
+    val taxIncluded: Boolean? = null,
 )
 
 data class FormattedAmounts(
@@ -176,6 +177,7 @@ data class PrintPayload(
                             taxAmount = g.optInt("tax_amount", 0),
                             formattedSubtotal = g.optString("formatted_subtotal", ""),
                             formattedTaxAmount = g.optString("formatted_tax_amount", ""),
+                            taxIncluded = if (g.has("tax_included")) g.optBoolean("tax_included") else null,
                         ))
                     }
                 }
