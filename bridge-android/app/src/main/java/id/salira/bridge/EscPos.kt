@@ -1,5 +1,10 @@
 package id.salira.bridge
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
 import java.io.ByteArrayOutputStream
 import java.nio.charset.Charset
 
@@ -74,44 +79,100 @@ object EscPos {
 
     private class Builder {
         val out = ByteArrayOutputStream()
+        var alignMode = 0
+        var boldOn = false
+        var doubleOn = false
         fun raw(vararg bytes: Int) { for (b in bytes) out.write(b) }
         fun bytes(data: ByteArray) { out.write(data) }
-        fun text(line: String) {
-            // Tanda ※ (tarif ringan) dicetak mode kanji Shift_JIS.
-            val parts = line.split("\u203B")
-            parts.forEachIndexed { i, part ->
-                if (i > 0) { raw(0x1C, 0x26); out.write("\u203B".toByteArray(Charset.forName("Shift_JIS"))); raw(0x1C, 0x2E) }
-                out.write(encode(part))
+
+        // Jalur aman Jepang (v13, 2026-12-24): HS-KH80UL ini font
+        // bawaannya China (GB), bukan Jepang. Byte Shift_JIS mode
+        // kanji (FS &) dibaca sebagai kanji China acak (mojibake,
+        // terbukti foto struk Aditya). Jadi baris Jepang digambar
+        // sebagai gambar bitmap oleh tablet (font Android) lalu
+        // dikirim raster GS v 0. Printer tidak perlu font Jepang.
+        // Lebar cetak 80mm = 576 titik.
+        fun bitmapLine(left: String, right: String = "") {
+            val width = 576
+            var size = if (doubleOn) 40f else 24f
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK
+                textSize = size
+                typeface = if (boldOn) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             }
+            while (size > 16f && paint.measureText(left) + paint.measureText(right) > width - 8) {
+                size -= 2f; paint.textSize = size
+            }
+            val height = (size + 10).toInt()
+            val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            canvas.drawColor(Color.WHITE)
+            val baseline = size + 2f
+            val leftX = when {
+                right.isNotEmpty() -> 2f
+                alignMode == 1 -> (width - paint.measureText(left)) / 2f
+                alignMode == 2 -> width - paint.measureText(left) - 2f
+                else -> 2f
+            }
+            canvas.drawText(left, leftX, baseline, paint)
+            if (right.isNotEmpty()) {
+                canvas.drawText(right, width - paint.measureText(right) - 2f, baseline, paint)
+            }
+            val bytesPerRow = width / 8
+            raw(0x1D, 0x76, 0x30, 0x00, bytesPerRow and 0xFF, (bytesPerRow shr 8) and 0xFF,
+                height and 0xFF, (height shr 8) and 0xFF)
+            val pixels = IntArray(width)
+            for (y in 0 until height) {
+                bmp.getPixels(pixels, 0, width, 0, y, width, 1)
+                for (xb in 0 until bytesPerRow) {
+                    var byte = 0
+                    for (bit in 0 until 8) {
+                        val px = pixels[xb * 8 + bit]
+                        val lum = (Color.red(px) + Color.green(px) + Color.blue(px)) / 3
+                        if (lum < 160) byte = byte or (0x80 shr bit)
+                    }
+                    out.write(byte)
+                }
+            }
+            bmp.recycle()
+        }
+
+        fun text(line: String) {
+            val clean = sanitize(line)
+            // Baris berisi Jepang/simbol ※: gambar bitmap.
+            if (clean.any { it.code > 0xFF }) { bitmapLine(clean); return }
+            out.write(encode(clean))
             out.write('\n'.code)
         }
-        fun jp(line: String) {
-            // FS & : mode kanji Jepang, teks Shift_JIS. FS . : keluar.
-            raw(0x1C, 0x26)
-            out.write(line.toByteArray(Charset.forName("Shift_JIS")))
-            raw(0x1C, 0x2E)
-            out.write('\n'.code)
-        }
+        fun jp(line: String) { bitmapLine(sanitize(line)) }
         fun blank() { out.write('\n'.code) }
-        // Baris label Jepang + nominal rata kanan. Label dicetak
-        // mode kanji Shift_JIS, nominal ASCII. Lebar label dihitung:
-        // karakter Jepang = 2 kolom, ASCII = 1 kolom.
-        fun jpLeftRight(label: String, right: String) {
-            var labelWidth = 0
-            for (ch in label) labelWidth += if (ch.code > 0xFF) 2 else 1
-            val spaces = (COLS - labelWidth - right.length).coerceAtLeast(1)
-            raw(0x1C, 0x26)
-            out.write(label.toByteArray(Charset.forName("Shift_JIS")))
-            raw(0x1C, 0x2E)
-            out.write(encode(" ".repeat(spaces) + right))
-            out.write('\n'.code)
-        }
-        fun align(n: Int) { raw(0x1B, 0x61, n) } // 0 kiri, 1 tengah, 2 kanan
-        fun bold(on: Boolean) { raw(0x1B, 0x45, if (on) 1 else 0) }
-        fun doubleSize(on: Boolean) { raw(0x1D, 0x21, if (on) 0x11 else 0x00) }
+        fun jpLeftRight(label: String, right: String) { bitmapLine(sanitize(label), right) }
+        fun align(n: Int) { alignMode = n; raw(0x1B, 0x61, n) } // 0 kiri, 1 tengah, 2 kanan
+        fun bold(on: Boolean) { boldOn = on; raw(0x1B, 0x45, if (on) 1 else 0) }
+        fun doubleSize(on: Boolean) { doubleOn = on; raw(0x1D, 0x21, if (on) 0x11 else 0x00) }
+    }
+
+    // Tes cetak: cukup mode bitmap yang sudah terbukti di printer
+    // ini (foto Aditya 2026-12-24, mode E v13/v14 terbaca jelas).
+    // Mode font A-D tidak dicoba lagi.
+    fun renderTest(): ByteArray {
+        val b = Builder()
+        b.raw(0x1B, 0x40); b.raw(0x1B, 0x52, 8)
+        b.align(1); b.bold(true); b.text("TES CETAK v15"); b.bold(false); b.align(0)
+        val sample = "\u5408\u8A08 \u00A51.100 \u3054\u6765\u5E97\u3042\u308A\u304C\u3068\u3046"
+        b.jp(sample)
+        b.text("-".repeat(COLS))
+        b.text("Tes cetak selesai.")
+        // Umpan cukup sebelum potong: jarak kepala cetak ke pisau
+        // HS-KH80UL lebih panjang dari 3 baris kosong (v13 memotong
+        // baris terima kasih kedua, foto Aditya 2026-12-24).
+        b.raw(0x1B, 0x64, 8) // ESC d 8: umpan 8 baris
+        b.raw(0x1D, 0x56, 0x00)
+        return b.out.toByteArray()
     }
 
     fun render(payload: PrintPayload): ByteArray {
+        if (payload.testMode) return renderTest()
         val b = Builder()
         // ESC @ : reset printer. ESC R 8: charset internasional
         // Jepang supaya byte 0x5C tercetak sebagai simbol yen.
@@ -167,10 +228,44 @@ object EscPos {
         val fa = payload.formattedAmounts
         if (payload.kind == "receipt") {
             b.jpLeftRight("小計", fa.subtotal)
-            val groups = payload.taxBreakdown.ifEmpty {
-                if (payload.taxEnabled) listOf(TaxGroupLine("standard", payload.taxPercent, payload.subtotal, payload.taxAmount, fa.subtotal, fa.taxAmount)) else emptyList()
+            // Pajak hilang di foto 2026-12-24: total = subtotal dan
+            // tidak ada baris pajak. Di kode, itu hanya terjadi bila
+            // snapshot tax_enabled mati (Admin) atau flag-nya hilang
+            // dari payload, karena mode ditambah yang aktif pasti
+            // menaikkan total dan mode termasuk yang aktif pasti
+            // mencetak 内消費税. Bridge tidak mengubah total dan
+            // tidak mengubah pengaturan: ia hanya menurunkan baris
+            // rincian dari persen+mode yang sudah ada di payload.
+            // Mode termasuk: 内消費税 = floor(subtotal x persen /
+            // (100 + persen)), informatif di dalam total yang sama.
+            // Mode ditambah hanya diturunkan bila pajak memang
+            // terhitung (tax_enabled / total di atas subtotal),
+            // supaya struk tanpa pajak tidak dikarang pajaknya.
+            fun yen(n: Int): String =
+                "\u00A5" + n.toString().reversed().chunked(3).joinToString(".").reversed()
+            val rawGroups = payload.taxBreakdown.ifEmpty {
+                if (payload.taxAmount > 0 || payload.total > payload.subtotal)
+                    listOf(TaxGroupLine("standard", payload.taxPercent, payload.subtotal,
+                        if (payload.taxAmount > 0) payload.taxAmount else payload.total - payload.subtotal,
+                        fa.subtotal, fa.taxAmount, payload.taxIncluded))
+                else emptyList()
             }
-            if (payload.taxEnabled) {
+            val groups = rawGroups.map { g ->
+                val included = g.taxIncluded ?: payload.taxIncluded
+                val derive = g.taxAmount == 0 && g.percent > 0 && g.subtotal > 0 &&
+                    (payload.taxEnabled || included || payload.total > payload.subtotal)
+                if (!derive) {
+                    if (g.formattedTaxAmount.isBlank() && g.taxAmount > 0)
+                        g.copy(formattedTaxAmount = yen(g.taxAmount), taxIncluded = included)
+                    else g.copy(taxIncluded = included)
+                } else {
+                    val derived = if (included) g.subtotal * g.percent / (100 + g.percent)
+                        else (g.subtotal * g.percent + 50) / 100
+                    g.copy(taxAmount = derived, formattedTaxAmount = yen(derived), taxIncluded = included)
+                }
+            }
+            val showTax = payload.taxEnabled || groups.any { it.taxAmount > 0 }
+            if (showTax) {
                 for (g in groups.filter { !(it.taxIncluded ?: payload.taxIncluded) }) {
                     b.jpLeftRight("${g.percent}%対象 ${g.formattedSubtotal} 消費税${g.percent}%", g.formattedTaxAmount)
                 }
@@ -178,13 +273,13 @@ object EscPos {
             b.bold(true)
             b.jpLeftRight("合計", fa.total)
             b.bold(false)
-            if (payload.taxEnabled) {
+            if (showTax) {
                 // Harga sudah termasuk pajak: pajak hanya rincian per tarif.
                 for (g in groups.filter { it.taxIncluded ?: payload.taxIncluded }) {
                     b.jpLeftRight("(${g.percent}%対象 ${g.formattedSubtotal} 内消費税${g.percent}%)", g.formattedTaxAmount)
                 }
             }
-            if (groups.any { it.rateType == "reduced" }) {
+            if (showTax && groups.any { it.rateType == "reduced" }) {
                 b.jp("※は軽減税率対象")
             }
             b.jpLeftRight("お預り", fa.amountPaid)
@@ -236,7 +331,10 @@ object EscPos {
         }
 
         // Umpan kertas lalu potong. GS V 0 = potong penuh.
-        b.blank(); b.blank(); b.blank()
+        // 3 baris kosong v13 kurang: pisau memotong baris terima
+        // kasih kedua dan ekornya muncul di struk berikutnya
+        // (foto Aditya 2026-12-24). ESC d 8 mengumpan 8 baris.
+        b.raw(0x1B, 0x64, 8)
         if (payload.cut) b.raw(0x1D, 0x56, 0x00)
 
         // Tendang laci HANYA untuk struk, peran kasir, dan kalau

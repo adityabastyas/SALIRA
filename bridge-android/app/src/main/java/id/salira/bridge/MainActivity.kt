@@ -235,7 +235,7 @@ class MainActivity : Activity() {
                 put("job_id", "test-${System.currentTimeMillis()}")
                 put("kind", if (isReceipt) "receipt" else "ticket")
                 put("expected_role", store.role)
-                put("force", true)
+                put("force", true); put("test_mode", true)
                 put("manual", true)
                 put("table_number", 1)
                 put("bill_code", "SLR-1-001")

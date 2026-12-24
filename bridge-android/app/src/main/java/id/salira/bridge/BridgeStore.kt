@@ -131,6 +131,7 @@ data class PrintPayload(
     val restaurantPhone: String = "",
     val restaurantAddress: String = "",
     val taxBreakdown: List<TaxGroupLine> = emptyList(),
+    val testMode: Boolean = false,
 ) {
     companion object {
         // Parser JSON minimal berbasis JSONObject bawaan Android
@@ -214,6 +215,7 @@ data class PrintPayload(
                     restaurantPhone = root.optString("restaurant_phone", ""),
                     restaurantAddress = root.optString("restaurant_address", ""),
                     taxBreakdown = breakdown,
+                    testMode = root.optBoolean("test_mode", false),
                 )
             } catch (_: Exception) {
                 null

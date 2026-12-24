@@ -11,8 +11,8 @@ android {
         applicationId = "id.salira.bridge"
         minSdk = 26
         targetSdk = 34
-        versionCode = 12
-        versionName = "1.2.0"
+        versionCode = 15
+        versionName = "1.5.0"
     }
 
     buildTypes {

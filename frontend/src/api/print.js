@@ -77,9 +77,30 @@ function itemsRows(items, markReduced = true) {
 // transaksi tersimpan; struk lama tanpa rincian memakai satu tarif.
 function taxBreakdownOf(bill, payment) {
   const groups = payment?.tax_breakdown || bill?.tax_breakdown
-  if (Array.isArray(groups) && groups.length > 0) return groups
-  if (!bill?.tax_enabled) return []
-  return [{ rate_type: 'standard', percent: bill.tax_percent || 0, subtotal: bill.subtotal || 0, tax_amount: payment?.tax_amount ?? bill.tax_amount ?? 0 }]
+  const total = Number(payment?.total ?? bill?.total ?? 0)
+  const subtotal = Number(bill?.subtotal || 0)
+  if (Array.isArray(groups) && groups.length > 0) {
+    // Snapshot tax_enabled mati/hilang membuat baris pajak hilang
+    // padahal persen+mode ada di rincian (foto struk 2026-12-24).
+    // Turunkan rincian saja, total tidak diubah: mode termasuk
+    // 内消費税 floor di dalam total; mode ditambah hanya bila
+    // pajak memang terhitung, supaya tidak mengarang pajak.
+    return groups.map((g) => {
+      const included = Boolean(g.tax_included ?? payment?.tax_included ?? bill?.tax_included)
+      const percent = Number(g.percent || 0)
+      const groupSubtotal = Number(g.subtotal || 0)
+      const derive = !g.tax_amount && percent > 0 && groupSubtotal > 0 &&
+        (bill?.tax_enabled || payment?.tax_enabled || included || total > subtotal)
+      if (!derive) return g
+      const taxAmount = included
+        ? Math.floor((groupSubtotal * percent) / (100 + percent))
+        : Math.round((groupSubtotal * percent) / 100)
+      return { ...g, tax_included: included, tax_amount: taxAmount }
+    })
+  }
+  const taxAmount = Number(payment?.tax_amount ?? bill?.tax_amount ?? 0)
+  if (taxAmount <= 0 && total <= subtotal) return []
+  return [{ rate_type: 'standard', percent: bill.tax_percent || 0, subtotal, tax_amount: taxAmount > 0 ? taxAmount : total - subtotal, tax_included: Boolean(payment?.tax_included ?? bill?.tax_included) }]
 }
 function taxLinesHtml(bill, payment, taxIncluded) {
   const groups = taxBreakdownOf(bill, payment)
@@ -190,7 +211,7 @@ export function printReceiptViaBrowser(bill, payment, paymentTimeLabel) {
   const change = payment.change ?? 0
   const taxIncluded = Boolean(payment.tax_included ?? bill.tax_included)
   const taxAmount = payment.tax_amount ?? bill.tax_amount
-  const taxLine = bill.tax_enabled ? taxLinesHtml(bill, payment, taxIncluded) : '' 
+  const taxLine = taxLinesHtml(bill, payment, taxIncluded) 
   const body = `
     <h1>Cafe SALIRA</h1>
     <p class="center">Indonesia Restaurant &amp; Halal Food</p>
@@ -327,7 +348,8 @@ function bridgeReceiptPayload(bill, payment, paymentTimeLabel, opts) {
     subtotal,
     tax_label: 'Pajak konsumsi',
     tax_percent: Number(payment.tax_percent ?? bill.tax_percent ?? 0),
-    tax_enabled: Boolean(payment.tax_enabled ?? bill.tax_enabled ?? false),
+    tax_enabled: Boolean(payment.tax_enabled ?? bill.tax_enabled ?? false) ||
+      taxBreakdownOf(bill, payment).some((g) => Number(g.tax_amount || 0) > 0),
     tax_included: Boolean(payment.tax_included ?? bill.tax_included ?? false),
     tax_amount: taxAmount,
     tax_breakdown: taxBreakdownOf(bill, payment).map((g) => ({ tax_included: Boolean(g.tax_included ?? payment.tax_included ?? bill.tax_included),
