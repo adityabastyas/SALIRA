@@ -71,7 +71,8 @@ export const websiteSample = {
   ],
 
   // DATA ASLI: jam buka dari Aditya 2026-12-23 (11:00-21:00,
-  // Senin dan Selasa libur), alamat/telepon dari Aditya 2026-12-20.
+  // Senin dan Selasa libur), alamat dari Aditya 2026-12-20,
+  // telepon dari Aditya 2026-12-24.
   visit: {
     hours: [
       {
@@ -87,6 +88,6 @@ export const websiteSample = {
       id: 'Cafe SALIRA (Indonesia Restaurant & Halal Food), 4235-5 Daimachi, Moka, Tochigi 321-4306 — makanan Indonesia halal, ada musala',
       ja: 'Cafe SALIRA（インドネシア料理・ハラルフード）〒321-4306 栃木県真岡市台町4235-5 — ハラル対応、礼拝スペースあり',
     },
-    phone: '080-2210-4889', // WhatsApp Salira (dari Aditya 2026-12-20)
+    phone: '(+81)3-6260-9387',
   },
 }
