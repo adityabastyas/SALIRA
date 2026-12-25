@@ -293,6 +293,7 @@ export default function CustomerPage() {
 
   const filteredMenu = useMemo(() => {
     const q = search.trim().toLowerCase()
+    // Semua: abjad menyeluruh A-Z; kategori dipilih: abjad dalam kategori itu.
     return menu.filter((item) => {
       if (categoryId !== 'all' && item.category_id !== Number(categoryId)) return false
       if (!q) return true
@@ -300,7 +301,7 @@ export default function CustomerPage() {
         item.name.toLowerCase().includes(q) ||
         (item.description || '').toLowerCase().includes(q)
       )
-    })
+    }).sort((a, b) => a.name.localeCompare(b.name, 'id', { sensitivity: 'base' }) || a.id - b.id)
   }, [menu, categoryId, search])
 
   const cartSubtotal = useMemo(

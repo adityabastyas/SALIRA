@@ -639,6 +639,7 @@ export default function CashierPage() {
 
   const filteredMenu = useMemo(() => {
     const q = manualSearch.trim().toLowerCase()
+    // Semua: abjad menyeluruh A-Z; kategori dipilih: abjad dalam kategori itu.
     return menu.filter((item) => {
       if (manualCategoryId !== 'all' && item.category_id !== Number(manualCategoryId)) return false
       if (!q) return true
@@ -646,7 +647,7 @@ export default function CashierPage() {
         item.name.toLowerCase().includes(q) ||
         (item.description || '').toLowerCase().includes(q)
       )
-    })
+    }).sort((a, b) => a.name.localeCompare(b.name, 'id', { sensitivity: 'base' }) || a.id - b.id)
   }, [menu, manualCategoryId, manualSearch])
 
   const manualSubtotal = useMemo(
@@ -1757,6 +1758,7 @@ export default function CashierPage() {
             <div className="shop-grid">
               {shopProducts
                 .filter((p) => (hodaiCategory === 'all' || p.category_id === hodaiCategory) && p.name.toLowerCase().includes(hodaiSearch.trim().toLowerCase()))
+                .sort((a, b) => a.name.localeCompare(b.name, 'id', { sensitivity: 'base' }) || a.id - b.id)
                 .map((p) => (
                   <ProductCard key={p.id} p={p} qty={hodaiCart[p.id] || 0}
                     onAdd={() => setHodaiCart((prev) => ({ ...prev, [p.id]: (prev[p.id] || 0) + 1 }))}
@@ -1840,6 +1842,7 @@ export default function CashierPage() {
             <div className="shop-grid">
               {shopProducts
                 .filter((p) => (shopCategory === 'all' || p.category_id === shopCategory) && p.name.toLowerCase().includes(shopSearch.trim().toLowerCase()))
+                .sort((a, b) => a.name.localeCompare(b.name, 'id', { sensitivity: 'base' }) || a.id - b.id)
                 .map((p) => (
                   <ProductCard key={p.id} p={p} qty={shopCart[p.id] || 0}
                     onAdd={() => shopAdd(p)}
