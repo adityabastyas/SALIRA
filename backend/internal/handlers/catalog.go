@@ -368,7 +368,7 @@ func (s *Server) TableQR(w http.ResponseWriter, r *http.Request) {
 
 // GET /api/categories — publik.
 func (s *Server) ListCategories(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.DB.Query("SELECT id, name, sort_order FROM categories ORDER BY sort_order, name")
+	rows, err := s.DB.Query("SELECT id, name, sort_order FROM categories ORDER BY sort_order, name COLLATE NOCASE, id")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "gagal membaca kategori")
 		return
@@ -413,7 +413,10 @@ func (s *Server) ListMenu(w http.ResponseWriter, r *http.Request) {
 	if q.Get("all") != "1" {
 		query += " AND m.is_active = 1"
 	}
-	query += " ORDER BY c.sort_order, m.name"
+	// Urutan tampil: kategori mengikuti sort_order yang diatur admin
+	// (tidak diubah), di dalam tiap kategori menu urut abjad nama.
+	// COLLATE NOCASE supaya huruf kapital/kecil tidak mengacaukan abjad.
+	query += " ORDER BY c.sort_order, c.name COLLATE NOCASE, m.name COLLATE NOCASE, m.id"
 
 	rows, err := s.DB.Query(query, args...)
 	if err != nil {

@@ -760,3 +760,47 @@
   .cashier-tabs::-webkit-scrollbar { display: none; }
   .cashier-tab { flex: 0 0 auto; min-height: 44px; }
 }
+
+/* Kartu Toko 25 Des: 6 kartu selebar layar laptop/tablet lebar.
+   Gambar utuh memenuhi area kartu tanpa bagian penting terpotong. */
+.shop-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; }
+.shop-product { padding: 0; overflow: hidden; border-radius: 18px; }
+.shop-product-main { gap: 6px; min-height: 44px; }
+.shop-product-img, .shop-product-placeholder {
+  width: 100%; height: auto; aspect-ratio: 4 / 3; border-radius: 0;
+  object-fit: contain; background: #f7ead9;
+}
+.shop-product-placeholder { font-size: 52px; }
+.shop-product-badge { top: 10px; right: 10px; min-width: 34px; height: 34px; font-size: 1.05rem; }
+.shop-product-name {
+  margin: 4px 12px 0; font-size: 1.12rem; font-weight: 800; line-height: 1.25;
+}
+.shop-product-price { margin: 0 12px; font-size: 1.3rem; }
+.shop-product-stock { margin: 0 12px 12px; font-size: .92rem; }
+/* Baris kontrol tetap 25 Des: kartu align-items:flex-start membuat
+   stepper menyusut selebar isi, angka jumlah terjepit tombol.
+   Grid kolom tetap: - 48px, angka tengah, + 48px, tidak geser. */
+.shop-stepper {
+  align-self: stretch; width: auto; margin: 0 10px 10px;
+  display: grid; grid-template-columns: 48px minmax(44px, 1fr) 48px;
+  align-items: center; gap: 6px;
+}
+.shop-stepper button {
+  width: 48px; height: 48px; min-width: 48px; padding: 0; flex: none;
+  display: grid; place-items: center; line-height: 1;
+}
+.shop-stepper strong {
+  min-width: 44px; text-align: center; font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 1100px) {
+  .shop-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+}
+@media (max-width: 900px) {
+  .shop-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+}
+@media (max-width: 640px) {
+  .shop-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .shop-product-name { font-size: 1.05rem; }
+  .shop-product-price { font-size: 1.22rem; }
+}

@@ -46,7 +46,7 @@ type ShopSaleItem struct {
 
 // GET /api/shop/categories — staf.
 func (s *Server) ListShopCategories(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.DB.Query("SELECT id, name, sort_order FROM shop_categories ORDER BY sort_order, name")
+	rows, err := s.DB.Query("SELECT id, name, sort_order FROM shop_categories ORDER BY sort_order, name COLLATE NOCASE, id")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "gagal membaca kategori toko")
 		return
@@ -92,7 +92,10 @@ func (s *Server) ListShopProducts(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("all") != "1" {
 		query += " WHERE p.is_active = 1"
 	}
-	query += " ORDER BY c.sort_order, c.name, p.name"
+	// Urutan tampil: kategori mengikuti sort_order yang diatur admin
+	// (tidak diubah), di dalam tiap kategori produk urut abjad nama.
+	// COLLATE NOCASE supaya huruf kapital/kecil tidak mengacaukan abjad.
+	query += " ORDER BY c.sort_order, c.name COLLATE NOCASE, p.name COLLATE NOCASE, p.id"
 	rows, err := s.DB.Query(query)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "gagal membaca produk toko")
