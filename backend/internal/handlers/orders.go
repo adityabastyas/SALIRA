@@ -27,6 +27,10 @@ type OrderItem struct {
 	Subtotal      int    `json:"subtotal"`
 	TaxRateType   string `json:"tax_rate_type"`
 	TaxPercent    int    `json:"tax_percent"`
+	// LineStatus: active | voided. Item voided hasil tukar Edit
+	// Tagihan tetap dikirim bertanda (pelanggan/dapur/kasir melihat
+	// coretannya), tapi total order tidak menghitungnya.
+	LineStatus string `json:"line_status"`
 }
 
 type Order struct {
@@ -526,6 +530,17 @@ func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKit
 
 	// 5. Meja jadi terisi; pesanan yang lolos sampai sini (termasuk pesanan
 	// manual kasir) membuka kunci Selesai kalau meja itu sempat terkunci.
+	// Tagihan yang benar-benar baru (tidak ada order aktif dan tidak
+	// ada barang toko aktif) memulai sesi tagihan bersih, supaya
+	// koreksi/barang toko tamu sebelumnya tidak ikut terbawa.
+	var activeOrders, activeShopItems int
+	_ = tx.QueryRow("SELECT COUNT(*) FROM orders WHERE table_id = ? AND status IN ('baru','dimasak','siap')", body.TableID).Scan(&activeOrders)
+	_ = tx.QueryRow("SELECT COUNT(*) FROM bill_shop_items WHERE table_id = ? AND status = 'active'", body.TableID).Scan(&activeShopItems)
+	if activeOrders == 0 && activeShopItems == 0 {
+		if _, err := tx.Exec("UPDATE tables SET bill_session_id = NULL WHERE id = ?", body.TableID); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := tx.Exec("UPDATE tables SET status = 'terisi', finished = 0 WHERE id = ?", body.TableID); err != nil {
 		return nil, err
 	}
@@ -583,7 +598,7 @@ func (s *Server) loadOrderItems(orderID int64) []OrderItem {
 
 func (s *Server) loadOrderItemsQ(q queryer, orderID int64) []OrderItem {
 	rows, err := q.Query(
-		"SELECT id, menu_id, name_snapshot, price_snapshot, qty, variants_json, note, subtotal, tax_rate_type, tax_percent_snapshot FROM order_items WHERE order_id = ? ORDER BY id",
+		"SELECT id, menu_id, name_snapshot, price_snapshot, qty, variants_json, note, subtotal, tax_rate_type, tax_percent_snapshot, line_status FROM order_items WHERE order_id = ? ORDER BY id",
 		orderID)
 	if err != nil {
 		return []OrderItem{}
@@ -593,8 +608,11 @@ func (s *Server) loadOrderItemsQ(q queryer, orderID int64) []OrderItem {
 	for rows.Next() {
 		var it OrderItem
 		var variantsJSON string
-		if err := rows.Scan(&it.ID, &it.MenuID, &it.Name, &it.PriceSnapshot, &it.Qty, &variantsJSON, &it.Note, &it.Subtotal, &it.TaxRateType, &it.TaxPercent); err != nil {
+		if err := rows.Scan(&it.ID, &it.MenuID, &it.Name, &it.PriceSnapshot, &it.Qty, &variantsJSON, &it.Note, &it.Subtotal, &it.TaxRateType, &it.TaxPercent, &it.LineStatus); err != nil {
 			continue
+		}
+		if it.LineStatus == "" {
+			it.LineStatus = "active"
 		}
 		_ = json.Unmarshal([]byte(variantsJSON), &it.Variants)
 		if it.Variants == nil {
@@ -804,8 +822,19 @@ func (s *Server) CancelOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "hanya pesanan baru yang bisa dibatalkan (status sekarang: "+status+")")
 		return
 	}
-	// Kembalikan stok.
-	items, err := tx.Query("SELECT menu_id, qty FROM order_items WHERE order_id = ?", id)
+	// Barang toko aktif di tagihan meja tidak boleh yatim: kalau ini
+	// order aktif terakhir, barang toko harus dihapus dari tagihan
+	// (atau tagihan dibayar) dulu sebelum order dibatalkan.
+	var activeBefore, activeShopItems int
+	_ = tx.QueryRow("SELECT COUNT(*) FROM orders WHERE table_id = ? AND status IN ('baru','dimasak','siap')", tableID).Scan(&activeBefore)
+	_ = tx.QueryRow("SELECT COUNT(*) FROM bill_shop_items WHERE table_id = ? AND status = 'active'", tableID).Scan(&activeShopItems)
+	if activeBefore <= 1 && activeShopItems > 0 {
+		writeError(w, http.StatusConflict, "tagihan masih punya barang toko aktif, hapus barang toko dari tagihan dulu atau bayar tagihannya")
+		return
+	}
+	// Kembalikan stok item AKTIF saja: stok item voided hasil tukar
+	// sudah dikembalikan saat koreksi, tidak boleh kembali dua kali.
+	items, err := tx.Query("SELECT menu_id, qty FROM order_items WHERE order_id = ? AND line_status = 'active'", id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "gagal membaca item")
 		return
@@ -821,15 +850,21 @@ func (s *Server) CancelOrder(w http.ResponseWriter, r *http.Request) {
 	for _, x := range list {
 		_, _ = tx.Exec("UPDATE menu_items SET stock = stock + ? WHERE id = ? AND stock >= 0", x.qty, x.menuID)
 	}
-	if _, err := tx.Exec("UPDATE orders SET status = 'batal' WHERE id = ?", id); err != nil {
+	res, err := tx.Exec("UPDATE orders SET status = 'batal' WHERE id = ? AND status = 'baru'", id)
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "gagal membatalkan")
 		return
 	}
-	// Kalau tidak ada lagi pesanan aktif di meja itu, meja kembali kosong.
+	if n, _ := res.RowsAffected(); n == 0 {
+		writeError(w, http.StatusConflict, "status pesanan sudah berubah, muat ulang lalu coba lagi")
+		return
+	}
+	// Kalau tidak ada lagi pesanan aktif di meja itu, meja kembali
+	// kosong dan sesi tagihannya ditutup.
 	var active int
 	_ = tx.QueryRow("SELECT COUNT(*) FROM orders WHERE table_id = ? AND status IN ('baru','dimasak','siap')", tableID).Scan(&active)
 	if active == 0 {
-		_, _ = tx.Exec("UPDATE tables SET status = 'kosong', finished = 0 WHERE id = ?", tableID)
+		_, _ = tx.Exec("UPDATE tables SET status = 'kosong', finished = 0, bill_session_id = NULL WHERE id = ?", tableID)
 	}
 	if err := tx.Commit(); err != nil {
 		writeError(w, http.StatusInternalServerError, "gagal membatalkan")

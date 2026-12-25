@@ -62,12 +62,29 @@ function variantText(item) {
   return variants.join(', ')
 }
 
+// Item batal hasil Edit Tagihan (line_status "voided") tidak pernah
+// masuk struk/tiket; yang dicetak hanya baris aktif.
+function activeItems(items) {
+  return (items || []).filter(
+    (item) => item.line_status !== 'voided' && item.status !== 'voided' && item.status !== 'batal',
+  )
+}
+
+// Isi struk tagihan meja: item menu aktif + barang toko yang
+// ditambahkan ke tagihan (bill.shop_items), satu pembayaran.
+function receiptItems(bill) {
+  return [
+    ...activeItems((bill.orders || []).flatMap((o) => o.items || [])),
+    ...activeItems(bill.shop_items || []),
+  ]
+}
+
 function itemsRows(items, markReduced = true) {
-  return (items || [])
+  return activeItems(items)
     .map((item) => {
       const variants = variantText(item)
       const note = item.note ? ` <span class="note">(catatan: ${escapeHtml(item.note)})</span>` : ''
-      const unit = item.price_snapshot ?? item.price ?? (item.qty ? Math.round(item.subtotal / item.qty) : item.subtotal)
+      const unit = item.price_snapshot ?? item.price ?? item.unit_price ?? (item.qty ? Math.round(item.subtotal / item.qty) : item.subtotal)
       return `<tr><td>${escapeHtml(item.name)}${markReduced && item.tax_rate_type === 'reduced' ? ' ※' : ''}${variants ? ` <span class="note">(${escapeHtml(variants)})</span>` : ''}${note}<br>&nbsp;&nbsp;${item.qty} x ${formatYen(unit)}</td><td class="r">${formatYen(item.subtotal)}</td></tr>`
     })
     .join('')
@@ -221,7 +238,7 @@ export function printReceiptViaBrowser(bill, payment, paymentTimeLabel) {
     <p class="center">登録番号 T3011101073617</p>
     <p class="center">${bill.table_number > 0 ? `<strong>${bill.table_number}番テーブル</strong> ` : ''}${escapeHtml(bill.bill_code)}</p>
     <hr>
-    <table>${itemsRows((bill.orders || []).flatMap((o) => o.items || []))}</table>
+    <table>${itemsRows(receiptItems(bill))}</table>
     <p>小計: ${formatYen(bill.subtotal)}</p>
     ${taxIncluded ? '' : taxLine}
     <p class="total">合計: ${formatYen(payment.total ?? bill.total)}</p>
@@ -254,7 +271,7 @@ export function printReceiptViaBrowser(bill, payment, paymentTimeLabel) {
 // force:true supaya struk/tiket memang tercetak lagi.
 
 function bridgeItems(rawItems) {
-  return (rawItems || []).map((item) => ({
+  return activeItems(rawItems).map((item) => ({
     qty: Number(item.qty || 0),
     name: String(item.name ?? ''),
     variants: (item.variants || [])
@@ -270,7 +287,7 @@ function bridgeItems(rawItems) {
     note: item.note ? String(item.note) : '',
     subtotal: Number(item.subtotal || 0),
     formatted_subtotal: formatYen(item.subtotal || 0),
-    formatted_unit: formatYen(item.price_snapshot ?? item.price ?? (item.qty ? Math.round((item.subtotal || 0) / item.qty) : item.subtotal || 0)),
+    formatted_unit: formatYen(item.price_snapshot ?? item.price ?? item.unit_price ?? (item.qty ? Math.round((item.subtotal || 0) / item.qty) : item.subtotal || 0)),
     tax_rate_type: item.tax_rate_type || 'standard',
     tax_percent: Number(item.tax_percent || 0),
   }))
@@ -344,7 +361,7 @@ function bridgeReceiptPayload(bill, payment, paymentTimeLabel, opts) {
     manual,
     table_number: Number(bill.table_number),
     bill_code: String(bill.bill_code),
-    items: bridgeItems((bill.orders || []).flatMap((o) => o.items || [])),
+    items: bridgeItems(receiptItems(bill)),
     subtotal,
     tax_label: 'Pajak konsumsi',
     tax_percent: Number(payment.tax_percent ?? bill.tax_percent ?? 0),

@@ -1,0 +1,24 @@
+/* Audit Edit Tagihan: item batal, barang toko, koreksi (Kasir + Admin). */
+.bill-audit { margin-top: 10px; }
+.bill-audit-title { margin: 12px 0 6px; font-size: 0.98rem; color: #4a2417; }
+.bill-audit-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.bill-audit-row {
+  display: grid; gap: 2px; padding: 8px 10px;
+  background: #fff8ec; border: 1px solid #e3cfb4; border-radius: 10px;
+  font-size: 0.92rem; color: #241611;
+}
+.bill-audit-row--item {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+}
+.bill-audit-meta { color: #6b513f; font-size: 0.85rem; }
+.bill-audit-voided { text-decoration: line-through; color: #8a7a6b; }
+.bill-audit-batal {
+  display: inline-block; margin-left: 8px; padding: 1px 8px;
+  border-radius: 999px; background: #8b1e24; color: #fff;
+  font-size: 0.75rem; font-weight: 800; text-decoration: none; vertical-align: middle;
+}
+.bill-audit-source {
+  display: inline-block; margin-left: 8px; padding: 1px 8px;
+  border-radius: 999px; background: #f3e7cf; color: #7a5518;
+  font-size: 0.75rem; font-weight: 700; vertical-align: middle;
+}

@@ -224,7 +224,12 @@ export function printRecap({ rows = [], period = '', printedBy = '-', truncated 
         <td class="r">${formatYen(row.total)}</td>
         <td class="r">${formatYen(row.amount_paid)}</td>
         <td class="r">${formatYen(row.change_amount)}</td>
-      </tr>${details && details[row.payment_id] ? `<tr><td colspan="9" style="padding-left:24px;color:#333">${details[row.payment_id].map((it) => `${escapeHtml(it.name)} x ${it.qty} @ ${formatYen(it.price)} = ${formatYen(it.subtotal)}`).join('<br>')}</td></tr>` : ''}`, 
+      </tr>${details && details[row.payment_id] ? `<tr><td colspan="9" style="padding-left:24px;color:#333">${details[row.payment_id].map((it) => {
+          const voided = it.line_status === 'voided' || it.status === 'voided' || it.status === 'batal'
+          const shop = String(it.source || '').includes('shop') || String(it.source || '').includes('toko')
+          const line = `${escapeHtml(it.name)} x ${it.qty} @ ${formatYen(it.price ?? it.price_snapshot ?? it.unit_price)} = ${formatYen(it.subtotal)}${shop ? ' (Barang Toko)' : ''}${voided ? ' (Batal, tidak ditagih)' : ''}`
+          return voided ? `<s>${line}</s>` : line
+        }).join('<br>')}</td></tr>` : ''}`, 
     )
     .join('')
   const html = `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8">

@@ -254,7 +254,11 @@ func (s *Server) DeleteShopProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var sold int
-	_ = s.DB.QueryRow("SELECT COUNT(*) FROM shop_sale_items WHERE product_id = ?", id).Scan(&sold)
+	// Produk yang pernah digabung ke tagihan meja juga tidak boleh
+	// dihapus permanen: audit bill_shop_items harus tetap utuh.
+	_ = s.DB.QueryRow(
+		`SELECT (SELECT COUNT(*) FROM shop_sale_items WHERE product_id = ?)
+		      + (SELECT COUNT(*) FROM bill_shop_items WHERE product_id = ?)`, id, id).Scan(&sold)
 	var res sql.Result
 	if sold == 0 {
 		res, err = s.DB.Exec("DELETE FROM shop_products WHERE id = ?", id)

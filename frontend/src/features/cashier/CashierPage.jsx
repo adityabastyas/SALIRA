@@ -4,7 +4,9 @@ import StaffNavbar from '../../components/StaffNavbar.jsx'
 import { downloadRecapPdf, periodLabel, periodSlug, printRecap } from '../../api/rekap.js'
 import {
   ApiError,
+  addBillShopItem,
   clearStaffAuth,
+  correctOrderItem,
   createManualOrder,
   createShopSale,
   persistentIdemKey,
@@ -28,6 +30,7 @@ import {
   loadStaffAuth,
   loginStaff,
   payBillByCode,
+  removeBillShopItem,
   staffEventsUrl,
   unlockTable,
   updatePrinterSettings,
@@ -36,6 +39,7 @@ import { playOrderSound, unlockSound } from '../../api/sound.js'
 import { printKitchenTicket, printReceipt, printShopReceipt, printTabehodaiReceipt } from '../../api/print.js'
 import { getBridgeStatus } from '../../api/bridge.js'
 import { photoForMenu } from '../../api/menuPhotos.js'
+import { CorrectionsList, HistoryDetailView, isVoidedLine, signedYen } from '../../components/BillAudit.jsx'
 import './CashierPage.css'
 
 // Tampilan kasir: tablet kasir, di rute /cashier. Harus login dulu
@@ -287,6 +291,32 @@ export default function CashierPage() {
   const [modalNote, setModalNote] = useState('')
   const [modalSelections, setModalSelections] = useState({})
 
+  // Edit Tagihan (koreksi item aktif) + barang toko di tagihan meja.
+  // Semua perubahan tercatat di backend (item batal + corrections[])
+  // dan jawaban API-nya adalah tagihan terbaru yang langsung dipakai.
+  const [billNotice, setBillNotice] = useState('')
+  const [correction, setCorrection] = useState(null) // {order, item}
+  const [corrMenuId, setCorrMenuId] = useState('')
+  const [corrQty, setCorrQty] = useState(1)
+  const [corrSearch, setCorrSearch] = useState('')
+  const [corrCategoryId, setCorrCategoryId] = useState('all')
+  const [corrReason, setCorrReason] = useState('')
+  const [corrBusy, setCorrBusy] = useState(false)
+  const [corrError, setCorrError] = useState('')
+  const [billShopOpen, setBillShopOpen] = useState(false)
+  const [billShopLoading, setBillShopLoading] = useState(false)
+  const [billShopSearch, setBillShopSearch] = useState('')
+  const [billShopCategory, setBillShopCategory] = useState('all')
+  const [billShopProductId, setBillShopProductId] = useState(null)
+  const [billShopQty, setBillShopQty] = useState(1)
+  const [billShopBusy, setBillShopBusy] = useState(false)
+  const [billShopError, setBillShopError] = useState('')
+  const [billShopNotice, setBillShopNotice] = useState('')
+  const [removeShopTarget, setRemoveShopTarget] = useState(null)
+  const [removeShopReason, setRemoveShopReason] = useState('')
+  const [removeShopBusy, setRemoveShopBusy] = useState(false)
+  const [removeShopError, setRemoveShopError] = useState('')
+
   function handleAuthError(err) {
     if (err instanceof ApiError && err.status === 401) {
       clearStaffAuth()
@@ -445,6 +475,7 @@ export default function CashierPage() {
     source.addEventListener('order_created', onEvent)
     source.addEventListener('order_status', onEvent)
     source.addEventListener('order_paid', onEvent)
+    source.addEventListener('bill_updated', onEvent)
     source.addEventListener('table_cleared', onEvent)
     return () => source.close()
   }, [auth, loadData])
@@ -497,7 +528,8 @@ export default function CashierPage() {
             (o) =>
               !printedSet.has(o.id) &&
               o.routing_mode !== 'kasir' &&
-              (o.status === 'baru' || o.status === 'dimasak'),
+              (o.status === 'baru' || o.status === 'dimasak') &&
+              (o.items || []).some((item) => !isVoidedLine(item)),
           )
           .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
         // Cetak berurutan satu per satu; id baru dicatat sesudah
@@ -529,7 +561,8 @@ export default function CashierPage() {
     // Tiket mode satu printer mencakup pesanan manual kasir juga,
     // jadi daftarnya dihitung sebelum id ditandai terlihat.
     const ticketFresh = allOrders.filter(
-      (o) => !seenOrderIdsRef.current.has(o.id) && o.routing_mode !== 'kasir',
+      (o) => !seenOrderIdsRef.current.has(o.id) && o.routing_mode !== 'kasir' &&
+        (o.items || []).some((item) => !isVoidedLine(item)),
     )
     allOrders.forEach((o) => seenOrderIdsRef.current.add(o.id))
     if (fresh.length > 0) playOrderSound(mutedRef.current, 'kasir')
@@ -630,7 +663,8 @@ export default function CashierPage() {
   const visibleBills = useMemo(
     () =>
       bills.filter((bill) =>
-        (bill.orders || []).some((order) => order.routing_mode !== 'dapur'),
+        (bill.orders || []).some((order) => order.routing_mode !== 'dapur') ||
+        (bill.shop_items || []).some((item) => !isVoidedLine(item)),
       ),
     [bills],
   )
@@ -649,6 +683,42 @@ export default function CashierPage() {
       )
     }).sort((a, b) => a.name.localeCompare(b.name, 'id', { sensitivity: 'base' }) || a.id - b.id)
   }, [menu, manualCategoryId, manualSearch])
+
+  const corrMenuOptions = useMemo(() => {
+    const q = corrSearch.trim().toLowerCase()
+    return menu.filter((item) => {
+      if (corrCategoryId !== 'all' && item.category_id !== Number(corrCategoryId)) return false
+      if (!q) return true
+      return item.name.toLowerCase().includes(q) ||
+        (item.description || '').toLowerCase().includes(q)
+    }).sort((a, b) => a.name.localeCompare(b.name, 'id', { sensitivity: 'base' }) || a.id - b.id)
+  }, [menu, corrCategoryId, corrSearch])
+
+  const corrMenu = menu.find((item) => item.id === Number(corrMenuId)) || null
+  const corrOldUnit = correction
+    ? (correction.item.price_snapshot ?? correction.item.price ?? correction.item.unit_price ??
+      (correction.item.qty ? Math.round(correction.item.subtotal / correction.item.qty) : correction.item.subtotal))
+    : 0
+  const corrOldSubtotal = correction ? Number(correction.item.subtotal || 0) : 0
+  const corrNewSubtotal = corrMenu ? corrMenu.price * corrQty : 0
+  const corrUnchanged = Boolean(correction && corrMenu &&
+    correction.item.menu_id != null &&
+    Number(corrMenuId) === Number(correction.item.menu_id) &&
+    corrQty === correction.item.qty)
+
+  const billShopOptions = useMemo(() => {
+    const q = billShopSearch.trim().toLowerCase()
+    return shopProducts.filter((product) =>
+      (billShopCategory === 'all' || product.category_id === billShopCategory) &&
+      product.name.toLowerCase().includes(q),
+    ).sort((a, b) => a.name.localeCompare(b.name, 'id', { sensitivity: 'base' }) || a.id - b.id)
+  }, [shopProducts, billShopCategory, billShopSearch])
+
+  const billShopProduct = shopProducts.find((product) => product.id === billShopProductId) || null
+  const billShopItems = (selectedBill?.shop_items || [])
+  const billShopSubtotal = billShopItems
+    .filter((item) => !isVoidedLine(item))
+    .reduce((sum, item) => sum + Number(item.subtotal || 0), 0)
 
   const manualSubtotal = useMemo(
     () => manualLines.reduce((sum, line) => sum + line.unitPrice * line.qty, 0),
@@ -684,9 +754,164 @@ export default function CashierPage() {
   function openBill(bill) {
     setSelectedBill(bill)
     setBillError('')
+    setBillNotice('')
     setPayError('')
     setLastPayment(null)
     setAmountText('')
+  }
+
+  // Tagihan terbaru dari jawaban koreksi/barang toko menggantikan
+  // salinan di daftar DAN yang dipilih, supaya polling/SSE berikutnya
+  // tidak menimpa dengan data lama. Uang dibayar dikosongkan karena
+  // total berubah: kasir mengisi ulang / menekan Uang pas.
+  function applyBill(bill, notice = '') {
+    if (!bill) return
+    setBills((prev) => {
+      const index = prev.findIndex((b) => b.table_id === bill.table_id)
+      if (index < 0) return [...prev, bill]
+      const next = [...prev]
+      next[index] = bill
+      return next
+    })
+    setSelectedBill(bill)
+    setAmountText('')
+    setPayError('')
+    if (notice) setBillNotice(notice)
+  }
+
+  function openCorrection(order, item) {
+    setCorrection({ order, item })
+    setCorrMenuId(item.menu_id != null ? String(item.menu_id) : '')
+    setCorrQty(item.qty || 1)
+    setCorrSearch('')
+    setCorrCategoryId('all')
+    setCorrReason('')
+    setCorrError('')
+  }
+
+  async function confirmCorrection() {
+    if (!correction || !corrMenu || corrBusy) return
+    if (!corrReason.trim()) {
+      setCorrError('Alasan koreksi wajib diisi.')
+      return
+    }
+    const { order, item } = correction
+    const idemKind = `bill-correct-${order.id}-${item.id}`
+    setCorrBusy(true)
+    setCorrError('')
+    try {
+      const bill = await correctOrderItem(order.id, item.id, {
+        newMenuId: corrMenu.id,
+        qty: corrQty,
+        reason: corrReason.trim(),
+        idemKey: persistentIdemKey(idemKind),
+      })
+      clearIdemKey(idemKind)
+      setCorrection(null)
+      applyBill(bill,
+        `Tagihan diperbarui: ${item.name} × ${item.qty} menjadi ${corrMenu.name} × ${corrQty}. ` +
+        `Total sekarang ${formatYen(bill.total)}. Isi uang dibayar lagi sesuai total baru.`)
+    } catch (err) {
+      if (!handleAuthError(err)) setCorrError(err.message)
+    } finally {
+      setCorrBusy(false)
+    }
+  }
+
+  function openBillShopPicker() {
+    setBillShopOpen(true)
+    setBillShopSearch('')
+    setBillShopCategory('all')
+    setBillShopProductId(null)
+    setBillShopQty(1)
+    setBillShopError('')
+    setBillShopNotice('')
+    setBillShopLoading(true)
+    Promise.all([getShopProducts(), getShopCategories()])
+      .then(([products, cats]) => { setShopProducts(products); setShopCategories(cats) })
+      .catch((err) => { if (!handleAuthError(err)) setBillShopError(err.message) })
+      .finally(() => setBillShopLoading(false))
+  }
+
+  function billShopSelect(product) {
+    if (product.stock === 0 || billShopBusy) return
+    if (billShopProductId === product.id) {
+      const cap = product.stock > 0 ? product.stock : 99
+      setBillShopQty((qty) => Math.min(cap, qty + 1))
+    } else {
+      setBillShopProductId(product.id)
+      setBillShopQty(1)
+    }
+  }
+
+  function billShopSetQty(qty) {
+    const cap = billShopProduct?.stock > 0 ? billShopProduct.stock : 99
+    setBillShopQty(Math.max(1, Math.min(cap, qty)))
+  }
+
+  async function confirmAddBillShop() {
+    if (!selectedBill || !billShopProduct || billShopBusy) return
+    const product = billShopProduct
+    const qty = billShopQty
+    const idemKind = `bill-shop-add-${selectedBill.table_id}-${product.id}`
+    setBillShopBusy(true)
+    setBillShopError('')
+    setBillShopNotice('')
+    try {
+      const bill = await addBillShopItem(selectedBill.table_id, {
+        productId: product.id,
+        qty,
+        idemKey: persistentIdemKey(idemKind),
+      })
+      clearIdemKey(idemKind)
+      applyBill(bill,
+        `${product.name} × ${qty} masuk tagihan Meja ${bill.table_number}. ` +
+        `Total sekarang ${formatYen(bill.total)}. Isi uang dibayar lagi sesuai total baru.`)
+      setBillShopNotice(
+        `${product.name} × ${qty} ditambahkan. Total tagihan sekarang ${formatYen(bill.total)}. ` +
+        'Tambah barang lain atau tekan Selesai.')
+      setBillShopProductId(null)
+      setBillShopQty(1)
+      try { setShopProducts(await getShopProducts()) } catch { /* barang sudah tercatat */ }
+    } catch (err) {
+      if (!handleAuthError(err)) setBillShopError(err.message)
+    } finally {
+      setBillShopBusy(false)
+    }
+  }
+
+  function openRemoveShop(item) {
+    setRemoveShopTarget(item)
+    setRemoveShopReason('')
+    setRemoveShopError('')
+  }
+
+  async function confirmRemoveShop() {
+    if (!selectedBill || !removeShopTarget || removeShopBusy) return
+    if (!removeShopReason.trim()) {
+      setRemoveShopError('Alasan hapus wajib diisi.')
+      return
+    }
+    const item = removeShopTarget
+    const idemKind = `bill-shop-remove-${selectedBill.table_id}-${item.id}`
+    setRemoveShopBusy(true)
+    setRemoveShopError('')
+    try {
+      const bill = await removeBillShopItem(selectedBill.table_id, item.id, {
+        reason: removeShopReason.trim(),
+        idemKey: persistentIdemKey(idemKind),
+      })
+      clearIdemKey(idemKind)
+      setRemoveShopTarget(null)
+      applyBill(bill,
+        `${item.name} × ${item.qty} dihapus dari tagihan. Total sekarang ${formatYen(bill.total)}. ` +
+        'Isi uang dibayar lagi sesuai total baru.')
+      try { setShopProducts(await getShopProducts()) } catch { /* penghapusan sudah tercatat */ }
+    } catch (err) {
+      if (!handleAuthError(err)) setRemoveShopError(err.message)
+    } finally {
+      setRemoveShopBusy(false)
+    }
   }
 
   async function openBillByCode(event) {
@@ -742,8 +967,14 @@ export default function CashierPage() {
     setPaying(true)
     setPayError('')
     try {
-      const payload = { amount_paid: payPreview.paid, method: 'tunai', expected_total: payPreview.total }
+      const payload = {
+        amount_paid: payPreview.paid,
+        method: 'tunai',
+        expected_total: payPreview.total,
+        idempotency_key: persistentIdemKey('bill-pay'),
+      }
       const payment = await payBillByCode(selectedBill.bill_code, payload)
+      clearIdemKey('bill-pay')
       const billSnapshot = selectedBill
       const paymentTimeLabel = new Date().toLocaleString('id-ID')
       setLastPayment(payment)
@@ -752,7 +983,7 @@ export default function CashierPage() {
       // Struk tercetak otomatis kalau saklar utama dan printer kasir
       // sama-sama ON; kalau tidak, kasir tetap bisa mencetak manual
       // dari tombol di panel sukses (yang menghormati saklar yang sama).
-      if (settings?.printer_enabled && settings?.cashier_printer_enabled) {
+      if (!payment.duplicate && settings?.printer_enabled && settings?.cashier_printer_enabled) {
         void printReceipt(billSnapshot, payment, paymentTimeLabel, {
           kickDrawer: settings?.drawer_enabled !== false,
         }).then(applyPrintResult)
@@ -822,6 +1053,7 @@ export default function CashierPage() {
     clearIdemKey('shop')
     clearIdemKey('tabehodai')
     clearIdemKey('manual')
+    clearIdemKey('bill-pay')
     setAuth(null)
     setUsername(''); setPassword('')
     setTab('bills')
@@ -835,7 +1067,10 @@ export default function CashierPage() {
     setHodaiSearch(''); setHodaiCategory('all'); setHodaiMsg('')
     // Tagihan + bayar
     setBills([]); setBillsReady(false); setBillCodeInput(''); setSelectedBill(null)
-    setBillError(''); setAmountText('')
+    setBillError(''); setAmountText(''); setBillNotice('')
+    setCorrection(null); setCorrError(''); setCorrReason('')
+    setBillShopOpen(false); setBillShopProductId(null); setBillShopError(''); setBillShopNotice('')
+    setRemoveShopTarget(null); setRemoveShopReason(''); setRemoveShopError('')
     setPayError(''); setPayConfirm(false); setUnlockConfirm(false)
     setLastPayment(null); setLastReceipt(null); setReceiptNotice('')
     // Manual
@@ -1391,6 +1626,11 @@ export default function CashierPage() {
                     <strong>Meja {selectedBill.table_number}</strong> ·{' '}
                     {selectedBill.bill_code}
                   </p>
+                  {billNotice && (
+                    <p className="cashier-alert cashier-alert--success" role="status">
+                      {billNotice}
+                    </p>
+                  )}
                   {selectedBill.finished && (
                     <>
                       <p className="cashier-alert cashier-alert--warning" role="status">
@@ -1419,26 +1659,94 @@ export default function CashierPage() {
                           </span>
                         </div>
                         <ul>
-                          {order.items.map((item) => (
-                            <li key={item.id}>
-                              {item.name} × {item.qty} — {formatYen(item.subtotal)}
-                              {(item.variants || [])
-                                .map(variantLabel)
-                                .filter(Boolean)
-                                .map((label) => (
-                                  <span key={label} className="cashier-muted cashier-small">
-                                    {' '}
-                                    ({label})
-                                  </span>
-                                ))}
-                              {item.note ? ` (catatan: ${item.note})` : ''}
-                            </li>
-                          ))}
+                          {(order.items || []).map((item) => {
+                            const voided = isVoidedLine(item)
+                            return (
+                              <li key={item.id} className="cashier-bill-item">
+                                <span className={voided ? 'bill-audit-voided' : undefined}>
+                                  {item.name} × {item.qty} — {formatYen(item.subtotal)}
+                                  {(item.variants || [])
+                                    .map(variantLabel)
+                                    .filter(Boolean)
+                                    .map((label) => (
+                                      <span key={label} className="cashier-muted cashier-small">
+                                        {' '}
+                                        ({label})
+                                      </span>
+                                    ))}
+                                  {item.note ? ` (catatan: ${item.note})` : ''}
+                                </span>
+                                {voided ? (
+                                  <span className="bill-audit-batal">Batal</span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="cashier-edit-bill-button"
+                                    onClick={() => openCorrection(order, item)}
+                                  >
+                                    Edit Tagihan
+                                  </button>
+                                )}
+                              </li>
+                            )
+                          })}
                         </ul>
                       </li>
                     ))}
                   </ul>
+                  <div className="cashier-bill-shop">
+                    <div className="cashier-bill-shop-head">
+                      <h3>Barang Toko</h3>
+                      <button
+                        type="button"
+                        className="cashier-edit-bill-button cashier-edit-bill-button--add"
+                        onClick={openBillShopPicker}
+                      >
+                        Tambah Barang Toko
+                      </button>
+                    </div>
+                    {billShopItems.length === 0 ? (
+                      <p className="cashier-muted cashier-small">
+                        Belum ada barang toko di tagihan ini. Barang yang
+                        ditambahkan dibayar sekali bersama pesanan meja.
+                      </p>
+                    ) : (
+                      <ul className="cashier-bill-shop-list">
+                        {billShopItems.map((item) => {
+                          const voided = isVoidedLine(item)
+                          const unit = item.price_snapshot ?? item.price ?? item.unit_price ??
+                            (item.qty ? Math.round(item.subtotal / item.qty) : item.subtotal)
+                          return (
+                            <li key={item.id ?? `${item.product_id}-${item.name}`} className="cashier-bill-item">
+                              <span className={voided ? 'bill-audit-voided' : undefined}>
+                                {item.name} × {item.qty} @ {formatYen(unit)} — {formatYen(item.subtotal)}
+                              </span>
+                              {voided ? (
+                                <span className="bill-audit-batal">Batal</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="cashier-remove-button"
+                                  disabled={item.id == null}
+                                  onClick={() => openRemoveShop(item)}
+                                >
+                                  Hapus
+                                </button>
+                              )}
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                  <CorrectionsList corrections={selectedBill.corrections} />
                   <dl className="cashier-totals">
+                    {billShopSubtotal > 0 && (
+                      <div>
+                        <dt>Barang toko (termasuk subtotal)</dt>
+                        <dd>{formatYen(billShopSubtotal)}</dd>
+                      </div>
+                    )}
                     <div>
                       <dt>Subtotal</dt>
                       <dd>{formatYen(selectedBill.subtotal)}</dd>
@@ -1503,7 +1811,7 @@ export default function CashierPage() {
                     {paying ? 'Menyimpan…' : `Bayar · ${formatYen(payPreview?.total || 0)}`}
                   </button>
                   <p className="cashier-muted cashier-small">
-                    Pembayaran ini melunasi semua pesanan di meja ini
+                    Pembayaran ini melunasi semua pesanan{billShopSubtotal > 0 ? ' dan barang toko' : ''} di meja ini
                     sekaligus.{settings?.printer_enabled
                       ? ''
                       : ' Printer & laci nonaktif: tidak ada cetak, laci tidak terbuka.'}
@@ -2047,15 +2355,11 @@ export default function CashierPage() {
                   )}
                   <button type="button" onClick={async () => {
                     if (historyOpen[row.payment_id]) { setHistoryOpen((prev) => ({ ...prev, [row.payment_id]: null })); return }
-                    try { const d = await getHistoryDetail(row.payment_id); setHistoryOpen((prev) => ({ ...prev, [row.payment_id]: d.items })) }
-                    catch (err) { setHistoryOpen((prev) => ({ ...prev, [row.payment_id]: [{ name: err.message, qty: 0, price: 0, subtotal: 0 }] })) }
+                    try { const d = await getHistoryDetail(row.payment_id); setHistoryOpen((prev) => ({ ...prev, [row.payment_id]: d })) }
+                    catch (err) { setHistoryOpen((prev) => ({ ...prev, [row.payment_id]: { items: [{ name: err.message, qty: 0, price: 0, subtotal: 0 }], corrections: [] } })) }
                   }}>{historyOpen[row.payment_id] ? 'Tutup isi pesanan ▴' : 'Lihat isi pesanan ▾'}</button>
                   {historyOpen[row.payment_id] && (
-                    <ul className="cashier-cart-list">
-                      {historyOpen[row.payment_id].map((it, i) => (
-                        <li key={i} className="cashier-cart-line"><span>{it.name} x {it.qty} @ {formatYen(it.price)}{it.note ? ` (${it.note})` : ''}</span><strong>{formatYen(it.subtotal)}</strong></li>
-                      ))}
-                    </ul>
+                    <HistoryDetailView detail={historyOpen[row.payment_id]} />
                   )}
                 </li>
               ))}
@@ -2160,6 +2464,303 @@ export default function CashierPage() {
           </div>
         </div>
       )}
+      {correction && (
+        <div className="cashier-modal-overlay" onClick={() => { if (!corrBusy) setCorrection(null) }}>
+          <div
+            className="cashier-modal cashier-modal--wide"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Edit Tagihan"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="cashier-modal-head">
+              <h2>Edit Tagihan</h2>
+              <button type="button" className="cashier-modal-close" disabled={corrBusy} onClick={() => setCorrection(null)} aria-label="Tutup">
+                ×
+              </button>
+            </div>
+            <p className="cashier-muted">
+              Item lama menjadi <strong>Batal</strong> (dicoret, tetap tercatat
+              untuk audit) dan diganti item pilihan di bawah ini.
+            </p>
+            <div className="cashier-correction-preview">
+              <div>
+                <span>Harga lama</span>
+                <strong>
+                  {correction.item.name} × {correction.item.qty} @ {formatYen(corrOldUnit)} = {formatYen(corrOldSubtotal)}
+                </strong>
+                {(correction.item.variants || []).map(variantLabel).filter(Boolean).length > 0 && (
+                  <span className="cashier-muted cashier-small">
+                    Varian lama ({(correction.item.variants || []).map(variantLabel).filter(Boolean).join(', ')})
+                    tidak ikut ke item pengganti.
+                  </span>
+                )}
+                {correction.item.note && (
+                  <span className="cashier-muted cashier-small">Catatan lama: {correction.item.note}</span>
+                )}
+              </div>
+              <div>
+                <span>Harga baru</span>
+                <strong>
+                  {corrMenu
+                    ? `${corrMenu.name} × ${corrQty} @ ${formatYen(corrMenu.price)} = ${formatYen(corrNewSubtotal)}`
+                    : 'Pilih menu pengganti dulu'}
+                </strong>
+              </div>
+              <div>
+                <span>Selisih</span>
+                <strong className={corrMenu && corrNewSubtotal - corrOldSubtotal !== 0 ? 'cashier-correction-diff' : undefined}>
+                  {corrMenu ? signedYen(corrNewSubtotal - corrOldSubtotal) : '—'}
+                </strong>
+              </div>
+            </div>
+            <label className="cashier-field">
+              <span>Cari menu pengganti</span>
+              <input
+                type="search"
+                placeholder="Cari menu, mis. geprek…"
+                value={corrSearch}
+                onChange={(e) => setCorrSearch(e.target.value)}
+              />
+            </label>
+            <div className="cashier-category-pills">
+              <button
+                type="button"
+                className={corrCategoryId === 'all' ? 'cashier-category-pill cashier-category-pill--active' : 'cashier-category-pill'}
+                onClick={() => setCorrCategoryId('all')}
+              >
+                Semua
+              </button>
+              {categories.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  className={corrCategoryId === String(cat.id) ? 'cashier-category-pill cashier-category-pill--active' : 'cashier-category-pill'}
+                  onClick={() => setCorrCategoryId(String(cat.id))}
+                >
+                  {cat.name}
+                </button>
+              ))}
+            </div>
+            {corrMenuOptions.length === 0 ? (
+              <p className="cashier-muted">Menu tidak ditemukan untuk pilihan ini.</p>
+            ) : (
+              <div className="cashier-manual-grid cashier-correction-grid">
+                {corrMenuOptions.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={Number(corrMenuId) === item.id
+                      ? 'cashier-manual-card cashier-manual-card--selected'
+                      : 'cashier-manual-card'}
+                    disabled={item.stock === 0 && Number(correction.item.menu_id) !== item.id}
+                    aria-pressed={Number(corrMenuId) === item.id}
+                    onClick={() => setCorrMenuId(String(item.id))}
+                  >
+                    <img className="cashier-manual-photo" src={photoForMenu(item)} alt="" loading="lazy" />
+                    <span className="cashier-manual-name">{item.name}</span>
+                    <span className="cashier-manual-meta">{item.category} · {stockLabel(item)}</span>
+                    <span className="cashier-manual-price">{formatYen(item.price)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <label className="cashier-field">
+              <span>Alasan koreksi (wajib)</span>
+              <input
+                type="text"
+                placeholder="Contoh: pelanggan ganti menu / salah input"
+                value={corrReason}
+                maxLength={200}
+                onChange={(e) => setCorrReason(e.target.value)}
+              />
+            </label>
+            {corrUnchanged && (
+              <p className="cashier-muted cashier-small">
+                Menu dan jumlah sama dengan item lama, belum ada yang berubah.
+              </p>
+            )}
+            {corrError && (
+              <p className="cashier-alert cashier-alert--error" role="alert">{corrError}</p>
+            )}
+            <div className="cashier-modal-foot">
+              <div className="cashier-qty-stepper" aria-label="Jumlah item pengganti">
+                <button type="button" aria-label="Kurangi jumlah" disabled={corrQty <= 1 || corrBusy} onClick={() => setCorrQty((q) => Math.max(1, q - 1))}>
+                  −
+                </button>
+                <span>{corrQty}</span>
+                <button type="button" aria-label="Tambah jumlah" disabled={corrQty >= 99 || corrBusy} onClick={() => setCorrQty((q) => Math.min(99, q + 1))}>
+                  +
+                </button>
+              </div>
+              <button type="button" className="cashier-cancel-button" disabled={corrBusy} onClick={() => setCorrection(null)}>
+                Batal
+              </button>
+              <button
+                type="button"
+                className="cashier-pay-button"
+                disabled={corrBusy || !corrMenu || !corrReason.trim() || corrUnchanged}
+                onClick={confirmCorrection}
+              >
+                {corrBusy ? 'Menyimpan…' : `Simpan Koreksi · ${signedYen(corrNewSubtotal - corrOldSubtotal)}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {billShopOpen && selectedBill && (
+        <div className="cashier-modal-overlay" onClick={() => { if (!billShopBusy) setBillShopOpen(false) }}>
+          <div
+            className="cashier-modal cashier-modal--wide"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Tambah Barang Toko ke tagihan"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="cashier-modal-head">
+              <h2>Tambah Barang Toko</h2>
+              <button type="button" className="cashier-modal-close" disabled={billShopBusy} onClick={() => setBillShopOpen(false)} aria-label="Tutup">
+                ×
+              </button>
+            </div>
+            <p className="cashier-muted">
+              Ke tagihan Meja {selectedBill.table_number} ({selectedBill.bill_code}),
+              total sekarang {formatYen(selectedBill.total)}. Dibayar sekali
+              bersama pesanan meja.
+            </p>
+            <label className="cashier-field">
+              <span>Cari barang</span>
+              <input
+                type="search"
+                placeholder="Ketik nama barang"
+                value={billShopSearch}
+                onChange={(e) => setBillShopSearch(e.target.value)}
+              />
+            </label>
+            <div className="cashier-category-pills">
+              <button
+                type="button"
+                className={billShopCategory === 'all' ? 'cashier-category-pill cashier-category-pill--active' : 'cashier-category-pill'}
+                onClick={() => setBillShopCategory('all')}
+              >
+                Semua
+              </button>
+              {shopCategories.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  className={billShopCategory === cat.id ? 'cashier-category-pill cashier-category-pill--active' : 'cashier-category-pill'}
+                  onClick={() => setBillShopCategory(cat.id)}
+                >
+                  {cat.name}
+                </button>
+              ))}
+            </div>
+            {billShopLoading && <p className="cashier-muted">Memuat barang toko…</p>}
+            {!billShopLoading && billShopOptions.length === 0 && (
+              <p className="cashier-muted">Barang tidak ditemukan untuk pilihan ini.</p>
+            )}
+            <div className="shop-grid bill-shop-grid">
+              {billShopOptions.map((product) => (
+                <ProductCard
+                  key={product.id}
+                  p={product}
+                  qty={billShopProductId === product.id ? billShopQty : 0}
+                  onAdd={() => billShopSelect(product)}
+                  onRemove={() => {
+                    if (billShopQty <= 1) { setBillShopProductId(null); setBillShopQty(1) }
+                    else setBillShopQty(billShopQty - 1)
+                  }}
+                />
+              ))}
+            </div>
+            {billShopNotice && (
+              <p className="cashier-alert cashier-alert--success" role="status">{billShopNotice}</p>
+            )}
+            {billShopError && (
+              <p className="cashier-alert cashier-alert--error" role="alert">{billShopError}</p>
+            )}
+            <div className="cashier-modal-foot">
+              <div className="cashier-qty-stepper" aria-label="Jumlah barang">
+                <button type="button" aria-label="Kurangi jumlah" disabled={!billShopProduct || billShopQty <= 1 || billShopBusy} onClick={() => billShopSetQty(billShopQty - 1)}>
+                  −
+                </button>
+                <span>{billShopProduct ? billShopQty : 0}</span>
+                <button type="button" aria-label="Tambah jumlah" disabled={!billShopProduct || billShopBusy} onClick={() => billShopSetQty(billShopQty + 1)}>
+                  +
+                </button>
+              </div>
+              <button type="button" className="cashier-cancel-button" disabled={billShopBusy} onClick={() => setBillShopOpen(false)}>
+                {billShopNotice ? 'Selesai' : 'Batal'}
+              </button>
+              <button
+                type="button"
+                className="cashier-pay-button"
+                disabled={billShopBusy || !billShopProduct}
+                onClick={confirmAddBillShop}
+              >
+                {billShopBusy
+                  ? 'Menambahkan…'
+                  : billShopProduct
+                    ? `Tambah ke Tagihan · ${billShopProduct.name} × ${billShopQty} = ${formatYen(billShopProduct.price * billShopQty)}`
+                    : 'Pilih barang dulu'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {removeShopTarget && (
+        <div className="cashier-modal-overlay" onClick={() => { if (!removeShopBusy) setRemoveShopTarget(null) }}>
+          <div
+            className="cashier-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Hapus barang toko dari tagihan"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="cashier-modal-head">
+              <h2>Hapus Barang Toko?</h2>
+              <button type="button" className="cashier-modal-close" disabled={removeShopBusy} onClick={() => setRemoveShopTarget(null)} aria-label="Tutup">
+                ×
+              </button>
+            </div>
+            <p>
+              <strong>{removeShopTarget.name} × {removeShopTarget.qty}</strong>{' '}
+              ({formatYen(removeShopTarget.subtotal)}) dihapus dari tagihan
+              sebelum bayar. Penghapusan ini tercatat di riwayat koreksi.
+            </p>
+            <label className="cashier-field">
+              <span>Alasan hapus (wajib)</span>
+              <input
+                type="text"
+                placeholder="Contoh: pelanggan batal ambil / salah ketuk"
+                value={removeShopReason}
+                maxLength={200}
+                onChange={(e) => setRemoveShopReason(e.target.value)}
+              />
+            </label>
+            {removeShopError && (
+              <p className="cashier-alert cashier-alert--error" role="alert">{removeShopError}</p>
+            )}
+            <div className="cashier-modal-foot">
+              <button type="button" className="cashier-cancel-button" disabled={removeShopBusy} onClick={() => setRemoveShopTarget(null)}>
+                Batal
+              </button>
+              <button
+                type="button"
+                className="cashier-danger-button"
+                disabled={removeShopBusy || !removeShopReason.trim()}
+                onClick={confirmRemoveShop}
+              >
+                {removeShopBusy ? 'Menghapus…' : 'Hapus dari Tagihan'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <ConfirmDialog
         open={!!maintenanceError}
         title="Mode Perbaikan gagal diubah"
@@ -2205,7 +2806,7 @@ export default function CashierPage() {
         title="Bayar tagihan?"
         message={
           selectedBill && payPreview
-            ? `Bayar tagihan ${selectedBill.bill_code} (Meja ${selectedBill.table_number})?\nTotal: ${formatYen(payPreview.total)}\nDibayar: ${formatYen(payPreview.paid)}\nKembalian: ${formatYen(payPreview.change)}`
+            ? `Bayar tagihan ${selectedBill.bill_code} (Meja ${selectedBill.table_number})?${billShopSubtotal > 0 ? `\nTermasuk barang toko: ${formatYen(billShopSubtotal)}` : ''}\nTotal: ${formatYen(payPreview.total)}\nDibayar: ${formatYen(payPreview.paid)}\nKembalian: ${formatYen(payPreview.change)}`
             : ''
         }
         confirmLabel="Bayar"

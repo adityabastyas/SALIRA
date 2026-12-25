@@ -196,7 +196,12 @@ export default function KitchenPage() {
     // Kalau pengaturan saat ini "kasir", dapur tidak menampilkan pesanan
     // apa pun yang baru (pesanan lama yang routing-nya dapur/keduanya
     // tetap tampil sampai selesai, supaya tidak hilang di tengah jalan).
-    const list = orders.filter((o) => o.status !== 'siap' && o.routing_mode !== 'kasir')
+    // Item batal hasil Edit Tagihan tidak dimasak: pesanan yang semua
+    // itemnya batal ikut disembunyikan dari layar dapur.
+    const list = orders.filter(
+      (o) => o.status !== 'siap' && o.routing_mode !== 'kasir' &&
+        (o.items || []).some((item) => item.line_status !== 'voided' && item.status !== 'voided'),
+    )
     // Pesanan baru dulu, lalu yang sedang dimasak; di dalam tiap status
     // yang paling lama menunggu tampil pertama.
     const rank = { baru: 0, dimasak: 1 }
@@ -443,7 +448,7 @@ export default function KitchenPage() {
                   {isNew && ' · Baru masuk'}
                 </p>
                 <ul className="order-items">
-                  {order.items.map((item) => (
+                  {(order.items || []).filter((item) => item.line_status !== 'voided' && item.status !== 'voided').map((item) => (
                     <li key={item.id} className="order-item">
                       <span className="order-item-qty">{item.qty}×</span>
                       <span className="order-item-main">

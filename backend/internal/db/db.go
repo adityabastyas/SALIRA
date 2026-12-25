@@ -269,6 +269,33 @@ func EnsureTaxRateColumns(conn *sql.DB) error {
 	return nil
 }
 
+// EnsureBillEditSchema menjalankan migrasi 010 (Edit Tagihan):
+// kolom line_status di order_items, bill_session_id di tables, dan
+// kunci anti-dobel + tax_enabled di payments ditambah hanya kalau
+// belum ada; tabel bill_shop_items dan bill_corrections dibuat dari
+// isi file migrasi 010 (CREATE TABLE IF NOT EXISTS). Aman dijalankan
+// setiap start, di database baru maupun live lama. Item lama yang
+// ditukar tidak dihapus, hanya line_status-nya menjadi 'voided'.
+func EnsureBillEditSchema(conn *sql.DB, migrationSQL string) error {
+	cols := []struct{ table, column, alter string }{
+		{"order_items", "line_status", "ALTER TABLE order_items ADD COLUMN line_status TEXT NOT NULL DEFAULT 'active' CHECK (line_status IN ('active', 'voided'))"},
+		{"tables", "bill_session_id", "ALTER TABLE tables ADD COLUMN bill_session_id TEXT"},
+		{"payments", "idempotency_key", "ALTER TABLE payments ADD COLUMN idempotency_key TEXT"},
+		{"payments", "idempotency_hash", "ALTER TABLE payments ADD COLUMN idempotency_hash TEXT NOT NULL DEFAULT ''"},
+		{"payments", "tax_enabled", "ALTER TABLE payments ADD COLUMN tax_enabled INTEGER NOT NULL DEFAULT 1"},
+		{"orders", "payment_id", "ALTER TABLE orders ADD COLUMN payment_id INTEGER REFERENCES payments(id) ON DELETE SET NULL"},
+	}
+	for _, c := range cols {
+		if err := ensureColumn(conn, c.table, c.column, c.alter); err != nil {
+			return err
+		}
+	}
+	if _, err := conn.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_idem ON payments(idempotency_key) WHERE idempotency_key IS NOT NULL"); err != nil {
+		return err
+	}
+	return Migrate(conn, migrationSQL)
+}
+
 // EnsureIdempotencyColumns menambah kolom kunci anti-dobel ke penjualan
 // toko, tabehodai, dan order. Aman dijalankan tiap start.
 func EnsureIdempotencyColumns(conn *sql.DB) error {

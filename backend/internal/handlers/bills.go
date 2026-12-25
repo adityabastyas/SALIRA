@@ -13,33 +13,45 @@ import (
 // di meja itu. Inilah yang dibuka kasir lewat scan barcode struk, atau
 // secara manual lewat daftar tagihan / nomor meja kalau kertasnya hilang.
 type Bill struct {
-	TableID      int64         `json:"table_id"`
-	TableNumber  int           `json:"table_number"`
-	BillCode     string        `json:"bill_code"` // kode order terbaru yang belum lunas
-	Orders       []*Order      `json:"orders"`
-	Subtotal     int           `json:"subtotal"`
-	TaxPercent   int           `json:"tax_percent"`
-	TaxEnabled   bool          `json:"tax_enabled"`
-	TaxLabel     string        `json:"tax_label"`
-	TaxAmount    int           `json:"tax_amount"`
-	TaxIncluded  bool          `json:"tax_included"`
-	TaxBreakdown []db.TaxGroup `json:"tax_breakdown"`
-	Total        int           `json:"total"`
-	Finished     bool          `json:"finished"` // true = meja sudah Selesai, terkunci sampai lunas/dibuka kunci
+	TableID      int64            `json:"table_id"`
+	TableNumber  int              `json:"table_number"`
+	BillCode     string           `json:"bill_code"` // kode order terbaru yang belum lunas
+	Orders       []*Order         `json:"orders"`
+	ShopItems    []BillShopItem   `json:"shop_items"`  // barang toko aktif sesi ini (removed ada di corrections/History)
+	Corrections  []BillCorrection `json:"corrections"` // audit Edit Tagihan sesi ini
+	Subtotal     int              `json:"subtotal"`
+	TaxPercent   int              `json:"tax_percent"`
+	TaxEnabled   bool             `json:"tax_enabled"`
+	TaxLabel     string           `json:"tax_label"`
+	TaxAmount    int              `json:"tax_amount"`
+	TaxIncluded  bool             `json:"tax_included"`
+	TaxBreakdown []db.TaxGroup    `json:"tax_breakdown"`
+	Total        int              `json:"total"`
+	Finished     bool             `json:"finished"` // true = meja sudah Selesai, terkunci sampai lunas/dibuka kunci
 }
 
-// computeBill menghitung tagihan meja dari order yang belum lunas.
+// computeBill menghitung tagihan meja dari order yang belum lunas
+// ditambah barang toko aktif yang digabung ke tagihan itu.
 // Pajak memakai SNAPSHOT saat checkout tiap order (persen, mode,
 // rincian tersimpan), bukan pengaturan Admin saat bayar: mengubah
 // pajak di tengah tamu makan tidak mengubah total yang sudah
-// dilihat pelanggan. Total tagihan = jumlah total order.
+// dilihat pelanggan. Item voided tidak dihitung (total order sudah
+// dihitung ulang saat koreksi). Barang toko memakai snapshot pajak
+// saat ditambah ke tagihan; pajaknya dihitung per kelompok
+// tarif/persen/mode lalu rincian gabungan (standar+ringan, mode
+// included maupun excluded) digabung dengan rincian order.
+// Barang toko 'removed' tidak dikirim di shop_items (supaya tidak
+// ikut subtotal/struk kasir); auditnya ada di corrections dan
+// HistoryDetail. Koreksi tetap dikirim lengkap.
 func (s *Server) computeBill(tableID int64) (*Bill, error) {
 	return s.computeBillQ(s.DB, tableID)
 }
 
 func (s *Server) computeBillQ(q queryer, tableID int64) (*Bill, error) {
 	var tableNumber, finished int
-	if err := q.QueryRow("SELECT number, finished FROM tables WHERE id = ?", tableID).Scan(&tableNumber, &finished); err != nil {
+	var session sql.NullString
+	if err := q.QueryRow("SELECT number, finished, bill_session_id FROM tables WHERE id = ?", tableID).
+		Scan(&tableNumber, &finished, &session); err != nil {
 		return nil, err
 	}
 	rows, err := q.Query(
@@ -55,9 +67,36 @@ func (s *Server) computeBillQ(q queryer, tableID int64) (*Bill, error) {
 		}
 	}
 	rows.Close()
-	bill := &Bill{TableID: tableID, TableNumber: tableNumber, Orders: []*Order{}, Finished: finished == 1, TaxLabel: "Pajak konsumsi"}
+	bill := &Bill{
+		TableID: tableID, TableNumber: tableNumber, Orders: []*Order{},
+		ShopItems: []BillShopItem{}, Corrections: []BillCorrection{},
+		Finished: finished == 1, TaxLabel: "Pajak konsumsi",
+	}
+	if session.String != "" {
+		bill.ShopItems = loadBillShopItemsQ(q,
+			" WHERE b.table_id = ? AND b.bill_session_id = ? AND b.status = 'active'",
+			tableID, session.String)
+		bill.Corrections = loadBillCorrectionsQ(q,
+			" WHERE table_id = ? AND bill_session_id = ?", tableID, session.String)
+	}
 	merged := map[string]*db.TaxGroup{}
 	order := []string{}
+	mergeGroup := func(g db.TaxGroup) {
+		if g.Subtotal == 0 {
+			return
+		}
+		if g.RateType != "reduced" {
+			g.RateType = "standard"
+		}
+		key := g.RateType + "/" + fmt.Sprint(g.Percent) + "/" + fmt.Sprint(g.TaxIncluded)
+		if _, ok := merged[key]; !ok {
+			gg := db.TaxGroup{RateType: g.RateType, Percent: g.Percent, TaxIncluded: g.TaxIncluded}
+			merged[key] = &gg
+			order = append(order, key)
+		}
+		merged[key].Subtotal += g.Subtotal
+		merged[key].TaxAmount += g.TaxAmount
+	}
 	allIncluded := true
 	anyTax := false
 	for _, id := range ids {
@@ -79,24 +118,60 @@ func (s *Server) computeBillQ(q queryer, tableID int64) (*Bill, error) {
 			}
 		}
 		for _, g := range o.TaxBreakdown {
-			if g.Subtotal == 0 {
-				continue
-			}
 			// Rincian lama tanpa penanda mode: pakai mode order-nya.
 			if !g.TaxIncluded && o.TaxIncluded {
 				g.TaxIncluded = true
 			}
-			key := g.RateType + "/" + fmt.Sprint(g.Percent) + "/" + fmt.Sprint(g.TaxIncluded)
-			if _, ok := merged[key]; !ok {
-				gg := db.TaxGroup{RateType: g.RateType, Percent: g.Percent, TaxIncluded: g.TaxIncluded}
-				merged[key] = &gg
-				order = append(order, key)
-			}
-			merged[key].Subtotal += g.Subtotal
-			merged[key].TaxAmount += g.TaxAmount
+			mergeGroup(g)
 		}
 	}
-	if len(bill.Orders) == 0 {
+
+	// Barang toko aktif: kelompokkan per tarif/persen/mode/enabled,
+	// pembulatan pajak sekali per kelompok (round mode excluded,
+	// floor mode included), lalu gabung ke rincian tagihan.
+	type shopGroupKey struct {
+		rateType string
+		percent  int
+		enabled  bool
+		included bool
+	}
+	shopGroups := map[shopGroupKey]int{}
+	shopGroupOrder := []shopGroupKey{}
+	activeShopItems := 0
+	for _, it := range bill.ShopItems {
+		if it.Status != "active" {
+			continue
+		}
+		activeShopItems++
+		key := shopGroupKey{it.TaxRateType, it.TaxPercent, it.TaxEnabled, it.TaxIncluded}
+		if _, ok := shopGroups[key]; !ok {
+			shopGroupOrder = append(shopGroupOrder, key)
+		}
+		shopGroups[key] += it.Subtotal
+	}
+	for _, key := range shopGroupOrder {
+		subtotal := shopGroups[key]
+		taxAmount, groupTotal := db.CalcTaxTotal(subtotal, key.percent, key.enabled, !key.included)
+		bill.Subtotal += subtotal
+		bill.TaxAmount += taxAmount
+		bill.Total += groupTotal
+		if key.enabled {
+			bill.TaxEnabled = true
+			anyTax = true
+			if !key.included {
+				allIncluded = false
+			}
+		}
+		if key.rateType == "standard" && len(bill.Orders) == 0 {
+			bill.TaxPercent = key.percent
+		}
+		mergeGroup(db.TaxGroup{
+			RateType: key.rateType, Percent: key.percent,
+			Subtotal: subtotal, TaxAmount: taxAmount, TaxIncluded: key.included,
+		})
+	}
+
+	if len(bill.Orders) == 0 && activeShopItems == 0 {
 		return nil, sql.ErrNoRows
 	}
 	bill.TaxIncluded = anyTax && allIncluded
@@ -114,7 +189,11 @@ func (s *Server) computeBillQ(q queryer, tableID int64) (*Bill, error) {
 // GET /api/bills — kasir/admin. Daftar tagihan belum lunas per meja.
 func (s *Server) ListBills(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.DB.Query(
-		`SELECT DISTINCT table_id FROM orders WHERE status IN ('baru','dimasak','siap') ORDER BY table_id`)
+		`SELECT table_id FROM (
+			SELECT table_id FROM orders WHERE status IN ('baru','dimasak','siap')
+			UNION
+			SELECT table_id FROM bill_shop_items WHERE status = 'active'
+		) ORDER BY table_id`)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "gagal membaca tagihan")
 		return
@@ -178,9 +257,111 @@ func (s *Server) GetTableBill(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, bill)
 }
 
-// PayBill membayar SELURUH tagihan satu meja sekaligus.
+// paymentPayloadByKey mengembalikan jawaban pembayaran tersimpan
+// untuk kunci anti-dobel ini (replay sesudah lunas tidak membayar
+// dua kali dan tidak menendang laci lagi: duplicate=true).
+// mismatch=true berarti kunci sama, payload beda.
+func (s *Server) paymentPayloadByKey(key, hash string) (map[string]any, bool, bool) {
+	var paymentID int64
+	var storedHash string
+	err := s.DB.QueryRow("SELECT id, idempotency_hash FROM payments WHERE idempotency_key = ?", key).
+		Scan(&paymentID, &storedHash)
+	if err != nil {
+		return nil, false, false
+	}
+	if storedHash != "" && storedHash != hash {
+		return nil, false, true
+	}
+	payload, err := s.paymentPayloadByID(paymentID, true)
+	if err != nil {
+		return nil, false, false
+	}
+	return payload, true, false
+}
+
+// paymentPayloadByID menyusun ulang jawaban pembayaran dari data
+// tersimpan, termasuk shop_items dan corrections untuk struk.
+func (s *Server) paymentPayloadByID(paymentID int64, duplicate bool) (map[string]any, error) {
+	var tableID int64
+	var tableNumber, subtotal, taxAmount, total, amountPaid, change int
+	var taxPercent, taxEnabledInt, taxIncludedInt int
+	var billCode, taxNote, breakdownRaw, createdAt string
+	err := s.DB.QueryRow(
+		`SELECT o.table_id, t.number, o.bill_code, p.subtotal, p.tax_amount, p.total,
+			p.amount_paid, p.change_amount, p.tax_percent_used, p.tax_enabled,
+			p.tax_included, p.tax_note, p.tax_breakdown_json, p.created_at
+		 FROM payments p
+		 JOIN orders o ON o.id = p.order_id
+		 JOIN tables t ON t.id = o.table_id
+		 WHERE p.id = ?`, paymentID).
+		Scan(&tableID, &tableNumber, &billCode, &subtotal, &taxAmount, &total,
+			&amountPaid, &change, &taxPercent, &taxEnabledInt, &taxIncludedInt,
+			&taxNote, &breakdownRaw, &createdAt)
+	if err != nil {
+		return nil, err
+	}
+	shopItems := loadBillShopItemsQ(s.DB, " WHERE b.payment_id = ? AND b.status = 'paid'", paymentID)
+	corrections := loadBillCorrectionsQ(s.DB, " WHERE payment_id = ?", paymentID)
+	orders := []*Order{}
+	// Order lunas menunjuk payment-nya (orders.payment_id).
+	// Pembayaran lama sebelum kolom itu ada memakai paid_at.
+	collectIDs := func(query string, args ...any) []int64 {
+		rows, err := s.DB.Query(query, args...)
+		if err != nil {
+			return nil
+		}
+		defer rows.Close()
+		var ids []int64
+		for rows.Next() {
+			var id int64
+			if rows.Scan(&id) == nil {
+				ids = append(ids, id)
+			}
+		}
+		return ids
+	}
+	ids := collectIDs("SELECT id FROM orders WHERE payment_id = ? ORDER BY id", paymentID)
+	if len(ids) == 0 {
+		ids = collectIDs("SELECT id FROM orders WHERE table_id = ? AND paid_at = ? ORDER BY id", tableID, createdAt)
+	}
+	for _, id := range ids {
+		if o, err := s.getOrder(id); err == nil {
+			orders = append(orders, o)
+		}
+	}
+	return map[string]any{
+		"payment_id": paymentID, "table_id": tableID, "table_number": tableNumber,
+		"bill_code": billCode, "subtotal": subtotal, "tax_amount": taxAmount,
+		"total": total, "amount_paid": amountPaid, "change": change,
+		"tax_percent": taxPercent, "tax_enabled": taxEnabledInt == 1,
+		"tax_included":  taxIncludedInt == 1 || (taxAmount > 0 && total == subtotal),
+		"tax_breakdown": parseBreakdown(breakdownRaw), "tax_note": taxNote,
+		"orders": orders, "shop_items": shopItems, "corrections": corrections,
+		"duplicate": duplicate,
+	}, nil
+}
+
+// PayBill membayar SELURUH tagihan satu meja sekaligus: order menu
+// (item voided tidak dihitung) + barang toko aktif, satu baris
+// payment, satu struk (shop_items ikut di jawaban).
 // Dipakai oleh POST /api/bills/{bill_code}/pay dan POST /api/orders/{id}/pay.
+// anchorStatus adalah status order pemilik kode/id di URL: request
+// basi dari order yang sudah lunas/batal tidak boleh melunasi
+// tagihan tamu berikutnya, kecuali replay anti-dobel pembayaran
+// yang sama. staleStatus/staleMsg mempertahankan kode jawaban lama
+// masing-masing route untuk kasus basi itu.
+//
+// idempotency_key: kalau dikirim, kunci sama + payload sama
+// mengembalikan pembayaran yang sudah tercatat (duplicate=true,
+// tanpa pembayaran/laci kedua), kunci sama + payload beda = 409.
+// Kalau tidak dikirim, perilaku lama tetap berlaku (expected_total
+// wajib + update status bersyarat), supaya frontend laci yang
+// belum mengirim kunci tidak rusak.
 func (s *Server) PayBill(w http.ResponseWriter, r *http.Request, tableID int64) {
+	s.payBill(w, r, tableID, "", http.StatusNotFound, "tidak ada tagihan belum dibayar di meja ini")
+}
+
+func (s *Server) payBill(w http.ResponseWriter, r *http.Request, tableID int64, anchorStatus string, staleStatus int, staleMsg string) {
 	var body struct {
 		AmountPaid    int    `json:"amount_paid"`
 		Method        string `json:"method"`
@@ -188,6 +369,7 @@ func (s *Server) PayBill(w http.ResponseWriter, r *http.Request, tableID int64) 
 		TaxEnabled    *bool  `json:"tax_enabled"`
 		TaxNote       string `json:"tax_note"`
 		ExpectedTotal *int   `json:"expected_total"`
+		IdemKey       string `json:"idempotency_key"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -208,6 +390,27 @@ func (s *Server) PayBill(w http.ResponseWriter, r *http.Request, tableID int64) 
 		writeError(w, http.StatusBadRequest, idemKeyRequiredMsg)
 		return
 	}
+
+	hash := ""
+	if body.IdemKey != "" {
+		hash = payloadHash(map[string]any{
+			"action": "pay_bill", "table_id": tableID, "method": method,
+			"amount_paid": body.AmountPaid, "expected_total": *body.ExpectedTotal,
+			"tax_note": body.TaxNote,
+		})
+		if existing, ok, mismatch := s.paymentPayloadByKey(body.IdemKey, hash); mismatch {
+			writeError(w, http.StatusConflict, idemPayloadMismatchMsg)
+			return
+		} else if ok {
+			writeJSON(w, http.StatusOK, existing)
+			return
+		}
+	}
+	if anchorStatus != "" && anchorStatus != "baru" && anchorStatus != "dimasak" && anchorStatus != "siap" {
+		writeError(w, staleStatus, staleMsg)
+		return
+	}
+
 	// Atomik: tagihan dihitung DI DALAM transaksi pembayaran.
 	// Order yang masuk bersamaan tidak bisa lolos dari tagihan
 	// lalu ikut terhapus status mejanya.
@@ -225,9 +428,17 @@ func (s *Server) PayBill(w http.ResponseWriter, r *http.Request, tableID int64) 
 		writeError(w, http.StatusInternalServerError, "gagal membaca tagihan")
 		return
 	}
+	if len(bill.Orders) == 0 {
+		// Hanya barang toko aktif tanpa order: tidak ada order
+		// pemilik payment. Kasir menghapus barang toko dari
+		// tagihan lalu menjualnya lewat penjualan toko biasa.
+		writeError(w, http.StatusConflict, "tagihan hanya berisi barang toko, hapus dari tagihan lalu jual lewat menu toko")
+		return
+	}
 
-	// Pajak dari snapshot checkout order. Override kasir di body
-	// (tax_percent/tax_enabled dari tab lama) DIABAIKAN.
+	// Pajak dari snapshot checkout order + snapshot barang toko.
+	// Override kasir di body (tax_percent/tax_enabled dari tab
+	// lama) DIABAIKAN.
 	_ = body.TaxPercent
 	_ = body.TaxEnabled
 	taxEnabled, taxPercent := bill.TaxEnabled, bill.TaxPercent
@@ -247,24 +458,74 @@ func (s *Server) PayBill(w http.ResponseWriter, r *http.Request, tableID int64) 
 	}
 	change := body.AmountPaid - total
 	taxNote := body.TaxNote
+	now := nowStr()
+	session := currentBillSessionQ(tx, tableID)
+
+	// Stok toko berkurang atomik DI SINI, saat pembayaran, bukan
+	// saat barang ditambah ke tagihan. Kurang stok = seluruh
+	// pembayaran batal (tidak ada payment, order tetap belum
+	// lunas, laci tidak ditendang frontend karena jawaban gagal).
+	qtyByProduct := map[int64]int{}
+	productOrder := []int64{}
+	productName := map[int64]string{}
+	for _, it := range bill.ShopItems {
+		if it.Status != "active" {
+			continue
+		}
+		if _, seen := qtyByProduct[it.ProductID]; !seen {
+			productOrder = append(productOrder, it.ProductID)
+			productName[it.ProductID] = it.Name
+		}
+		qtyByProduct[it.ProductID] += it.Qty
+	}
+	for _, productID := range productOrder {
+		qty := qtyByProduct[productID]
+		res, err := tx.Exec(
+			"UPDATE shop_products SET stock = CASE WHEN stock < 0 THEN stock ELSE stock - ? END WHERE id = ? AND (stock < 0 OR stock >= ?)",
+			qty, productID, qty)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "gagal mengurangi stok toko")
+			return
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			var stock int
+			_ = tx.QueryRow("SELECT stock FROM shop_products WHERE id = ?", productID).Scan(&stock)
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error": fmt.Sprintf("stok %s tinggal %d, pembayaran dibatalkan", productName[productID], stock),
+				"total": total,
+			})
+			return
+		}
+	}
 
 	// Satu baris payment untuk tagihan ini (order_id = order terbaru).
 	latestOrderID := bill.Orders[len(bill.Orders)-1].ID
-	now := nowStr()
 	res, err := tx.Exec(
-		`INSERT INTO payments(order_id, method, subtotal, tax_amount, total, amount_paid, change_amount, cashier_id, tax_percent_used, tax_note, created_at, tax_breakdown_json, tax_included)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO payments(order_id, method, subtotal, tax_amount, total, amount_paid, change_amount, cashier_id, tax_percent_used, tax_note, created_at, tax_breakdown_json, tax_included, tax_enabled, idempotency_key, idempotency_hash)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		latestOrderID, method, bill.Subtotal, taxAmount, total, body.AmountPaid, change,
-		currentUser(r).ID, taxPercent, taxNote, now, breakdownJSON(bill.TaxBreakdown), boolInt(bill.TaxIncluded))
+		currentUser(r).ID, taxPercent, taxNote, now, breakdownJSON(bill.TaxBreakdown),
+		boolInt(bill.TaxIncluded), boolInt(taxEnabled), nullStr(body.IdemKey), hash)
 	if err != nil {
+		if body.IdemKey != "" && isUniqueErr(err) {
+			_ = tx.Rollback()
+			if existing, ok, mismatch := s.paymentPayloadByKey(body.IdemKey, hash); mismatch {
+				writeError(w, http.StatusConflict, idemPayloadMismatchMsg)
+				return
+			} else if ok {
+				writeJSON(w, http.StatusOK, existing)
+				return
+			}
+		}
 		writeError(w, http.StatusInternalServerError, "gagal menyimpan pembayaran")
 		return
 	}
 	paymentID, _ := res.LastInsertId()
 
-	// Semua order di meja itu jadi lunas, meja kembali kosong untuk pelanggan baru.
+	// Semua order di meja itu jadi lunas (update bersyarat status
+	// belum lunas), meja kembali kosong untuk pelanggan baru.
 	for _, o := range bill.Orders {
-		res, err := tx.Exec("UPDATE orders SET status = 'lunas', paid_at = ? WHERE id = ? AND status IN ('baru','dimasak','siap')", now, o.ID)
+		res, err := tx.Exec("UPDATE orders SET status = 'lunas', paid_at = ?, payment_id = ? WHERE id = ? AND status IN ('baru','dimasak','siap')", now, paymentID, o.ID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "gagal menyimpan pembayaran")
 			return
@@ -274,7 +535,32 @@ func (s *Server) PayBill(w http.ResponseWriter, r *http.Request, tableID int64) 
 			return
 		}
 	}
-	if _, err := tx.Exec("UPDATE tables SET status = 'kosong', finished = 0 WHERE id = ?", tableID); err != nil {
+	// Barang toko dan audit sesi ini distempel payment-nya supaya
+	// HistoryDetail menampilkannya; sesi tagihan ditutup.
+	if session != "" {
+		if _, err := tx.Exec(
+			`UPDATE bill_shop_items SET status = 'paid', payment_id = ?, paid_at = ?
+			 WHERE table_id = ? AND bill_session_id = ? AND status = 'active'`,
+			paymentID, now, tableID, session); err != nil {
+			writeError(w, http.StatusInternalServerError, "gagal menyimpan pembayaran")
+			return
+		}
+		if _, err := tx.Exec(
+			`UPDATE bill_shop_items SET payment_id = ?
+			 WHERE table_id = ? AND bill_session_id = ? AND status = 'removed' AND payment_id IS NULL`,
+			paymentID, tableID, session); err != nil {
+			writeError(w, http.StatusInternalServerError, "gagal menyimpan pembayaran")
+			return
+		}
+		if _, err := tx.Exec(
+			`UPDATE bill_corrections SET payment_id = ?
+			 WHERE table_id = ? AND bill_session_id = ? AND payment_id IS NULL`,
+			paymentID, tableID, session); err != nil {
+			writeError(w, http.StatusInternalServerError, "gagal menyimpan pembayaran")
+			return
+		}
+	}
+	if _, err := tx.Exec("UPDATE tables SET status = 'kosong', finished = 0, bill_session_id = NULL WHERE id = ?", tableID); err != nil {
 		writeError(w, http.StatusInternalServerError, "gagal menyimpan pembayaran")
 		return
 	}
@@ -283,11 +569,23 @@ func (s *Server) PayBill(w http.ResponseWriter, r *http.Request, tableID int64) 
 		return
 	}
 
+	paidShopItems := []BillShopItem{}
+	for _, it := range bill.ShopItems {
+		if it.Status == "active" {
+			it.Status = "paid"
+			it.PaymentID = ptrID(paymentID)
+			it.PaidAt = &now
+			paidShopItems = append(paidShopItems, it)
+		}
+	}
 	payload := map[string]any{
 		"payment_id": paymentID, "table_id": tableID, "table_number": bill.TableNumber,
 		"bill_code": bill.BillCode, "subtotal": bill.Subtotal, "tax_amount": taxAmount,
 		"total": total, "amount_paid": body.AmountPaid, "change": change,
-		"tax_percent": taxPercent, "tax_enabled": taxEnabled, "tax_included": bill.TaxIncluded, "tax_breakdown": bill.TaxBreakdown, "tax_note": taxNote,
+		"tax_percent": taxPercent, "tax_enabled": taxEnabled, "tax_included": bill.TaxIncluded,
+		"tax_breakdown": bill.TaxBreakdown, "tax_note": taxNote,
+		"orders": bill.Orders, "shop_items": paidShopItems, "corrections": bill.Corrections,
+		"duplicate": false,
 	}
 	s.Broker.Publish("order_paid", payload)
 	s.Broker.Publish("table_cleared", map[string]any{"table_id": tableID, "table_number": bill.TableNumber})
@@ -298,14 +596,18 @@ func (s *Server) PayBill(w http.ResponseWriter, r *http.Request, tableID int64) 
 func (s *Server) PayByBillCode(w http.ResponseWriter, r *http.Request) {
 	code := r.PathValue("bill_code")
 	var tableID int64
-	if err := s.DB.QueryRow("SELECT table_id FROM orders WHERE bill_code = ? AND status IN ('baru','dimasak','siap')", code).Scan(&tableID); err == sql.ErrNoRows {
+	var status string
+	if err := s.DB.QueryRow("SELECT table_id, status FROM orders WHERE bill_code = ?", code).Scan(&tableID, &status); err == sql.ErrNoRows {
 		writeError(w, http.StatusNotFound, "kode tagihan tidak ditemukan")
 		return
 	} else if err != nil {
 		writeError(w, http.StatusInternalServerError, "gagal membaca tagihan")
 		return
 	}
-	s.PayBill(w, r, tableID)
+	// Kode order yang sudah lunas/batal: hanya replay anti-dobel
+	// pembayaran yang sama yang dijawab; selain itu 404 seperti
+	// perilaku lama, dan tagihan tamu berikutnya tidak ikut lunas.
+	s.payBill(w, r, tableID, status, http.StatusNotFound, "kode tagihan tidak ditemukan")
 }
 
 // PayByOrder: POST /api/orders/{id}/pay — membayar tagihan meja dari order itu.
@@ -325,13 +627,10 @@ func (s *Server) PayByOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Hanya order yang sendirinya belum lunas yang boleh memicu
-	// pembayaran: request basi dari order lama yang sudah lunas
-	// tidak boleh melunasi tagihan tamu berikutnya di meja itu.
-	if status != "baru" && status != "dimasak" && status != "siap" {
-		writeError(w, http.StatusConflict, "pesanan ini sudah lunas atau dibatalkan")
-		return
-	}
-	s.PayBill(w, r, tableID)
+	// pembayaran baru: request basi dari order lama yang sudah
+	// lunas tidak boleh melunasi tagihan tamu berikutnya di meja
+	// itu. Replay anti-dobel pembayaran yang sama tetap dijawab.
+	s.payBill(w, r, tableID, status, http.StatusConflict, "pesanan ini sudah lunas atau dibatalkan")
 }
 
 // --- History ---
@@ -394,7 +693,7 @@ func (s *Server) History(w http.ResponseWriter, r *http.Request) {
 	query := `SELECT * FROM (
 		SELECT p.id AS pid, o.bill_code AS code, t.number AS tbl, p.subtotal, p.tax_amount,
 			p.tax_percent_used, p.total, p.amount_paid, p.change_amount, p.method,
-			p.tax_breakdown_json, p.tax_included, 1, u.username, p.tax_note, p.created_at, 'restoran' AS source
+			p.tax_breakdown_json, p.tax_included, p.tax_enabled, u.username, p.tax_note, p.created_at, 'restoran' AS source
 		FROM payments p
 		JOIN orders o ON o.id = p.order_id
 		JOIN tables t ON t.id = o.table_id
@@ -592,6 +891,11 @@ func (s *Server) DeleteHistoryRange(w http.ResponseWriter, r *http.Request) {
 
 // GET /api/history/{id}/detail — staf. Isi pesanan satu baris
 // history: restoran, toko, atau tabehodai.
+// Untuk restoran, items berisi item menu TERMASUK yang voided hasil
+// tukar (line_status='voided', tidak ikut total) dan barang toko
+// yang digabung ke tagihan (source='toko', status paid/removed;
+// removed tidak ikut total), supaya cetak ulang dan audit utuh.
+// shop_items dan corrections juga dikembalikan terpisah.
 func (s *Server) HistoryDetail(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
@@ -599,6 +903,11 @@ func (s *Server) HistoryDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type item struct {
+		ID          int64  `json:"id"`
+		Source      string `json:"source"` // menu | toko | tabehodai
+		OrderID     int64  `json:"order_id,omitempty"`
+		MenuID      int64  `json:"menu_id,omitempty"`
+		ProductID   int64  `json:"product_id,omitempty"`
 		Name        string `json:"name"`
 		Qty         int    `json:"qty"`
 		Price       int    `json:"price"`
@@ -606,10 +915,12 @@ func (s *Server) HistoryDetail(w http.ResponseWriter, r *http.Request) {
 		Note        string `json:"note"`
 		TaxRateType string `json:"tax_rate_type"`
 		TaxPercent  int    `json:"tax_percent"`
+		LineStatus  string `json:"line_status"` // active | voided (menu)
+		Status      string `json:"status"`      // active | voided | paid | removed
 	}
 	items := []item{}
-	var rows interface{ Close() error }
-	_ = rows
+	shopItems := []BillShopItem{}
+	corrections := []BillCorrection{}
 	if id <= -1000000 {
 		saleID := -1000000 - id
 		var people, price int
@@ -617,19 +928,22 @@ func (s *Server) HistoryDetail(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "history tidak ditemukan")
 			return
 		}
-		items = append(items, item{Name: "Tabehodai 90 menit", Qty: people, Price: price, Subtotal: people * price, TaxRateType: "standard"})
-		rs, err := s.DB.Query("SELECT name, qty, price, subtotal, tax_rate_type, tax_percent_snapshot FROM tabehodai_items WHERE sale_id = ? ORDER BY id", saleID)
+		items = append(items, item{Source: "tabehodai", Name: "Tabehodai 90 menit", Qty: people, Price: price, Subtotal: people * price, TaxRateType: "standard", LineStatus: "active", Status: "active"})
+		rs, err := s.DB.Query("SELECT id, name, qty, price, subtotal, tax_rate_type, tax_percent_snapshot FROM tabehodai_items WHERE sale_id = ? ORDER BY id", saleID)
 		if err == nil {
 			defer rs.Close()
 			for rs.Next() {
 				var it item
-				if rs.Scan(&it.Name, &it.Qty, &it.Price, &it.Subtotal, &it.TaxRateType, &it.TaxPercent) == nil {
+				it.Source = "toko"
+				it.LineStatus = "active"
+				it.Status = "active"
+				if rs.Scan(&it.ID, &it.Name, &it.Qty, &it.Price, &it.Subtotal, &it.TaxRateType, &it.TaxPercent) == nil {
 					items = append(items, it)
 				}
 			}
 		}
 	} else if id < 0 {
-		rs, err := s.DB.Query("SELECT name_snapshot, qty, price_snapshot, subtotal, tax_rate_type, tax_percent_snapshot FROM shop_sale_items WHERE sale_id = ? ORDER BY id", -id)
+		rs, err := s.DB.Query("SELECT id, product_id, name_snapshot, qty, price_snapshot, subtotal, tax_rate_type, tax_percent_snapshot FROM shop_sale_items WHERE sale_id = ? ORDER BY id", -id)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "gagal membaca detail")
 			return
@@ -637,7 +951,10 @@ func (s *Server) HistoryDetail(w http.ResponseWriter, r *http.Request) {
 		defer rs.Close()
 		for rs.Next() {
 			var it item
-			if rs.Scan(&it.Name, &it.Qty, &it.Price, &it.Subtotal, &it.TaxRateType, &it.TaxPercent) == nil {
+			it.Source = "toko"
+			it.LineStatus = "active"
+			it.Status = "paid"
+			if rs.Scan(&it.ID, &it.ProductID, &it.Name, &it.Qty, &it.Price, &it.Subtotal, &it.TaxRateType, &it.TaxPercent) == nil {
 				items = append(items, it)
 			}
 		}
@@ -646,28 +963,63 @@ func (s *Server) HistoryDetail(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
+		var exists int
+		if err := s.DB.QueryRow("SELECT COUNT(*) FROM payments WHERE id = ?", id).Scan(&exists); err != nil || exists == 0 {
+			writeError(w, http.StatusNotFound, "history tidak ditemukan")
+			return
+		}
+		// Order lunas menunjuk payment-nya; pembayaran lama
+		// sebelum orders.payment_id ada memakai paid_at yang sama.
+		var stamped int
+		_ = s.DB.QueryRow("SELECT COUNT(*) FROM orders WHERE payment_id = ?", id).Scan(&stamped)
+		orderJoin := "o.payment_id = p.id"
+		if stamped == 0 {
+			orderJoin = "o.table_id = latest.table_id AND o.paid_at = p.created_at"
+		}
 		rs, err := s.DB.Query(
-			`SELECT oi.name_snapshot, oi.qty, oi.price_snapshot, oi.subtotal, oi.note, oi.tax_rate_type, oi.tax_percent_snapshot
+			`SELECT oi.id, oi.order_id, oi.menu_id, oi.name_snapshot, oi.qty, oi.price_snapshot,
+				oi.subtotal, oi.note, oi.tax_rate_type, oi.tax_percent_snapshot, oi.line_status
 			 FROM payments p
 			 JOIN orders latest ON latest.id = p.order_id
-			 JOIN orders o ON o.table_id = latest.table_id AND o.paid_at = p.created_at
+			 JOIN orders o ON `+orderJoin+`
 			 JOIN order_items oi ON oi.order_id = o.id
 			 WHERE p.id = ? ORDER BY o.id, oi.id`, id)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "gagal membaca detail")
 			return
 		}
-		defer rs.Close()
 		for rs.Next() {
 			var it item
-			if rs.Scan(&it.Name, &it.Qty, &it.Price, &it.Subtotal, &it.Note, &it.TaxRateType, &it.TaxPercent) == nil {
+			it.Source = "menu"
+			if rs.Scan(&it.ID, &it.OrderID, &it.MenuID, &it.Name, &it.Qty, &it.Price,
+				&it.Subtotal, &it.Note, &it.TaxRateType, &it.TaxPercent, &it.LineStatus) == nil {
+				if it.LineStatus == "" {
+					it.LineStatus = "active"
+				}
+				it.Status = it.LineStatus
 				items = append(items, it)
 			}
 		}
+		rs.Close()
+		// Barang toko sesi tagihan ini: paid masuk total, removed
+		// hanya audit. Keduanya ikut items bertanda source=toko.
+		shopItems = loadBillShopItemsQ(s.DB, " WHERE b.payment_id = ?", id)
+		for _, si := range shopItems {
+			items = append(items, item{
+				ID: si.ID, Source: "toko", ProductID: si.ProductID, Name: si.Name,
+				Qty: si.Qty, Price: si.Price, Subtotal: si.Subtotal,
+				TaxRateType: si.TaxRateType, TaxPercent: si.TaxPercent,
+				LineStatus: si.Status, Status: si.Status,
+			})
+		}
+		corrections = loadBillCorrectionsQ(s.DB, " WHERE payment_id = ?", id)
 		if len(items) == 0 {
 			writeError(w, http.StatusNotFound, "history tidak ditemukan")
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"payment_id": id, "items": items})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"payment_id": id, "items": items,
+		"shop_items": shopItems, "corrections": corrections,
+	})
 }

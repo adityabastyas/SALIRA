@@ -281,6 +281,48 @@ export function payBillByCode(billCode, payload) {
   })
 }
 
+// Edit Tagihan: koreksi satu item aktif pada pesanan yang belum lunas.
+// Backend membatalkan baris lama (line_status "voided", tetap tampil di
+// Kasir/History sebagai audit) dan membuat baris aktif pengganti, lalu
+// mengembalikan tagihan terbaru lengkap (shop_items[] + corrections[]).
+// reason wajib; idempotency_key membuat klik ulang / respons hilang
+// tidak mengoreksi dua kali.
+export function correctOrderItem(orderId, itemId, { newMenuId, qty, reason, idemKey = '' }) {
+  return staffRequest(`/api/orders/${orderId}/items/${itemId}/correct`, {
+    method: 'POST',
+    body: JSON.stringify({
+      new_menu_id: newMenuId,
+      qty,
+      reason,
+      idempotency_key: idemKey,
+    }),
+  })
+}
+
+// Tambah barang toko ke tagihan meja yang belum lunas (dibayar sekali
+// bersama pesanan meja, bukan transaksi toko terpisah). Mengembalikan
+// tagihan terbaru; barangnya muncul di bill.shop_items[].
+export function addBillShopItem(tableId, { productId, qty, idemKey = '' }) {
+  return staffRequest(`/api/tables/${tableId}/bill/shop-items`, {
+    method: 'POST',
+    body: JSON.stringify({
+      product_id: productId,
+      qty,
+      idempotency_key: idemKey,
+    }),
+  })
+}
+
+// Hapus barang toko dari tagihan sebelum bayar. reason wajib (audit:
+// siapa menghapus apa dan kenapa tercatat di corrections[]).
+// Mengembalikan tagihan terbaru.
+export function removeBillShopItem(tableId, shopItemId, { reason, idemKey = '' }) {
+  return staffRequest(`/api/tables/${tableId}/bill/shop-items/${shopItemId}`, {
+    method: 'DELETE',
+    body: JSON.stringify({ reason, idempotency_key: idemKey }),
+  })
+}
+
 // History pembayaran. filter: {table, from, to, limit} — from/to tanggal
 // YYYY-MM-DD. Backend membatasi 100 baris default, maks 500.
 export function getHistory(filter = {}) {

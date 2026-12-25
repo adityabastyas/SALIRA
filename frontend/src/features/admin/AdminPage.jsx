@@ -44,6 +44,7 @@ import StaffNavbar from '../../components/StaffNavbar.jsx'
 import { downloadRecapPdf, periodLabel, periodSlug, printRecap } from '../../api/rekap.js'
 import { photoForMenu } from '../../api/menuPhotos.js'
 import ConfirmDialog from '../../components/ConfirmDialog.jsx'
+import { HistoryDetailView } from '../../components/BillAudit.jsx'
 import './AdminPage.css'
 
 // Admin: rute /admin, KHUSUS role admin. Akun kasir yang login hanya
@@ -2238,15 +2239,11 @@ export default function AdminPage() {
                       </p>
                       <button type="button" onClick={async () => {
                         if (historyOpen[row.payment_id]) { setHistoryOpen((prev) => ({ ...prev, [row.payment_id]: null })); return }
-                        try { const d = await getHistoryDetail(row.payment_id); setHistoryOpen((prev) => ({ ...prev, [row.payment_id]: d.items })) }
-                        catch (err) { setHistoryOpen((prev) => ({ ...prev, [row.payment_id]: [{ name: err.message, qty: 0, price: 0, subtotal: 0 }] })) }
+                        try { const d = await getHistoryDetail(row.payment_id); setHistoryOpen((prev) => ({ ...prev, [row.payment_id]: d })) }
+                        catch (err) { setHistoryOpen((prev) => ({ ...prev, [row.payment_id]: { items: [{ name: err.message, qty: 0, price: 0, subtotal: 0 }], corrections: [] } })) }
                       }}>{historyOpen[row.payment_id] ? 'Tutup isi pesanan ▴' : 'Lihat isi pesanan ▾'}</button>
                       {historyOpen[row.payment_id] && (
-                        <ul>
-                          {historyOpen[row.payment_id].map((it, i) => (
-                            <li key={i}>{it.name} x {it.qty} @ {formatYen(it.price)} = {formatYen(it.subtotal)}{it.note ? ` (${it.note})` : ''}</li>
-                          ))}
-                        </ul>
+                        <HistoryDetailView detail={historyOpen[row.payment_id]} />
                       )}
                     </div>
                     <button type="button" className="admin-button--danger" onClick={() => handleDeleteHistoryItem(row)}>

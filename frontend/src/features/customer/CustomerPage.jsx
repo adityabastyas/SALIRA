@@ -271,9 +271,25 @@ export default function CustomerPage() {
           let changed = false
           const next = prev.map((o) => {
             const latest = byId.get(o.id)
-            if (!latest || latest.status === o.status) return o
+            if (!latest) return o
+            // Ikut segar kalau kasir mengoreksi tagihan (Edit Tagihan):
+            // item batal disembunyikan di bawah, item pengganti dan
+            // total terbaru yang tampil di HP pelanggan.
+            const merged = {
+              ...o,
+              status: latest.status,
+              items: latest.items ?? o.items,
+              subtotal: latest.subtotal ?? o.subtotal,
+              tax_amount: latest.tax_amount ?? o.tax_amount,
+              tax_breakdown: latest.tax_breakdown ?? o.tax_breakdown,
+              tax_percent: latest.tax_percent ?? o.tax_percent,
+              tax_enabled: latest.tax_enabled ?? o.tax_enabled,
+              tax_included: latest.tax_included ?? o.tax_included,
+              total: latest.total ?? o.total,
+            }
+            if (JSON.stringify(merged) === JSON.stringify(o)) return o
             changed = true
-            return { ...o, status: latest.status }
+            return merged
           })
           return changed ? next : prev
         })
@@ -670,7 +686,7 @@ export default function CustomerPage() {
                   </span>
                 )}
                 <ul className="bill-items">
-                  {order.items.map((item) => (
+                  {(order.items || []).filter((item) => item.line_status !== 'voided' && item.status !== 'voided').map((item) => (
                     <li key={item.id}>
                       {item.name}{item.tax_rate_type === 'reduced' ? ' ※' : ''} × {item.qty} — {formatYen(item.subtotal)}
                       {item.note ? ` (catatan: ${item.note})` : ''}

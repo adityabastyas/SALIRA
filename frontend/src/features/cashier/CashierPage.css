@@ -831,3 +831,60 @@
   .shop-product-name { font-size: 1.05rem; }
   .shop-product-price { font-size: 1.22rem; }
 }
+
+/* Edit Tagihan + barang toko di tagihan (25 Des): item aktif bisa
+   dikoreksi, item batal dicoret, picker memakai kartu elegan yang sama. */
+.cashier-bill-item {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 10px; padding: 6px 0;
+}
+.cashier-edit-bill-button {
+  flex: 0 0 auto; min-height: 40px; padding: 8px 14px;
+  border: 1.5px solid #c98a2c; border-radius: 999px;
+  background: #fff3d6; color: #7a3b06; font-weight: 800; cursor: pointer;
+}
+.cashier-edit-bill-button:hover { background: #ffe9bd; }
+.cashier-edit-bill-button--add { background: #8b1e24; border-color: #8b1e24; color: #fff; }
+.cashier-edit-bill-button--add:hover { background: #a52a1d; }
+.cashier-bill-shop {
+  margin-top: 14px; padding: 12px;
+  background: #fffdf8; border: 1px solid #e3cfb4; border-radius: 14px;
+}
+.cashier-bill-shop-head {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 10px; flex-wrap: wrap;
+}
+.cashier-bill-shop-head h3 { margin: 0; color: #4a2417; }
+.cashier-bill-shop-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.cashier-modal--wide { max-width: 1080px; max-height: 92vh; }
+.cashier-manual-card--selected {
+  border-color: #c2410c;
+  box-shadow: 0 0 0 2px rgba(194,65,12,.55), 0 4px 12px rgba(74,36,23,.08);
+}
+.cashier-correction-preview {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+  margin: 12px 0; padding: 12px;
+  background: #fff8ec; border: 1px solid #e3cfb4; border-radius: 14px;
+}
+.cashier-correction-preview > div { display: grid; gap: 3px; align-content: start; }
+.cashier-correction-preview span:first-child { color: #6b513f; font-size: .85rem; font-weight: 700; }
+.cashier-correction-diff { color: #8b1e24; }
+.cashier-correction-grid { margin-bottom: 14px; }
+.cashier-cancel-button {
+  min-height: 48px; padding: 12px 20px; border-radius: 14px;
+  border: 1.5px solid #cbb493; background: #fffdf7; color: #4a2417; font-weight: 800;
+}
+.cashier-danger-button {
+  min-height: 48px; padding: 12px 20px; border-radius: 14px; border: none;
+  background: linear-gradient(135deg, #8b1e24, #b02a30); color: #fff; font-weight: 900;
+}
+.cashier-danger-button:disabled, .cashier-cancel-button:disabled { opacity: .5; }
+.bill-shop-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 900px) {
+  .bill-shop-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .cashier-correction-preview { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .bill-shop-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cashier-bill-item { align-items: flex-start; }
+}

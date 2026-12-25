@@ -52,6 +52,9 @@ var _ = idempotencySQL
 var duaTarifPajakSQL string
 var _ = duaTarifPajakSQL
 
+//go:embed migrations/010_edit_tagihan.sql
+var editTagihanSQL string
+
 func main() {
 	loadEnvFile(".env") // file .env opsional; kalau tidak ada, pakai environment biasa
 
@@ -119,6 +122,10 @@ func main() {
 	}
 	if err := db.EnsureIdempotencyColumns(conn); err != nil {
 		logger.Error("gagal migrasi anti-dobel", "error", err)
+		os.Exit(1)
+	}
+	if err := db.EnsureBillEditSchema(conn, editTagihanSQL); err != nil {
+		logger.Error("gagal migrasi edit tagihan", "error", err)
 		os.Exit(1)
 	}
 	if err := db.Seed(conn); err != nil {
@@ -196,6 +203,17 @@ func registerRoutes(mux *http.ServeMux, srv *handlers.Server) {
 	mux.HandleFunc("GET /api/tables/{id}/bill", staff(srv.GetTableBill))
 	mux.HandleFunc("POST /api/bills/{bill_code}/pay", staff(srv.PayByBillCode))
 	mux.HandleFunc("POST /api/orders/{id}/pay", staff(srv.PayByOrder))
+	// Edit Tagihan kasir/admin (tanpa PIN): tukar item menu, tambah/
+	// hapus barang toko ke tagihan meja aktif. Route meja dan route
+	// bill_code sama-sama staf; audit + anti-dobel di backend.
+	mux.HandleFunc("POST /api/tables/{id}/bill/corrections", staff(srv.ReplaceBillItemByTable))
+	mux.HandleFunc("POST /api/bills/{bill_code}/corrections", staff(srv.ReplaceBillItemByCode))
+	mux.HandleFunc("POST /api/tables/{id}/bill/shop-items", staff(srv.AddBillShopItemByTable))
+	mux.HandleFunc("POST /api/bills/{bill_code}/shop-items", staff(srv.AddBillShopItemByCode))
+	mux.HandleFunc("POST /api/orders/{id}/items/{item_id}/correct", staff(srv.CorrectOrderItem))
+	mux.HandleFunc("DELETE /api/tables/{id}/bill/shop-items/{item_id}", staff(srv.RemoveBillShopItemByTable))
+	mux.HandleFunc("POST /api/tables/{id}/bill/shop-items/{item_id}/remove", staff(srv.RemoveBillShopItemByTable))
+	mux.HandleFunc("POST /api/bills/{bill_code}/shop-items/{item_id}/remove", staff(srv.RemoveBillShopItemByCode))
 	mux.HandleFunc("GET /api/history", staff(srv.History))
 	mux.HandleFunc("GET /api/history/{id}/detail", staff(srv.HistoryDetail))
 	mux.HandleFunc("DELETE /api/history/{id}", adminOnly(srv.DeleteHistoryItem))
