@@ -888,3 +888,118 @@
   .bill-shop-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cashier-bill-item { align-items: flex-start; }
 }
+
+/* Modal lebar rapi 25 Des: judul + footer selalu terlihat, hanya
+   daftar kartu yang scroll. Overlay diberi ruang aman di semua tepi
+   dan modal dipusatkan, jadi judul/kartu tidak terpotong di bawah
+   layar tablet, laptop, maupun HP. */
+.cashier-modal-overlay--wide {
+  align-items: center;
+  padding: 16px;
+  box-sizing: border-box;
+  z-index: 80;
+}
+.cashier-modal--wide {
+  width: min(1080px, 100%);
+  max-width: 1080px;
+  height: min(920px, calc(100vh - 32px));
+  height: min(920px, calc(100dvh - 32px));
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  border-radius: 20px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.cashier-modal--wide .cashier-modal-head {
+  flex: 0 0 auto;
+  align-items: center;
+  padding: 18px 22px 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.cashier-modal--wide .cashier-modal-head h2 {
+  line-height: 1.25;
+  padding: 2px 0;
+  overflow: visible;
+}
+.cashier-modal--wide .cashier-modal-close {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+}
+.cashier-modal-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 16px 22px 22px;
+  box-sizing: border-box;
+  scrollbar-gutter: stable;
+}
+.cashier-modal--wide .cashier-modal-foot {
+  flex: 0 0 auto;
+  padding: 14px 22px calc(14px + env(safe-area-inset-bottom));
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -8px 20px rgba(74,36,23,.07);
+}
+.cashier-modal-scroll .cashier-manual-grid,
+.cashier-modal-scroll .bill-shop-grid {
+  align-items: stretch;
+  padding: 2px 2px 8px;
+}
+.cashier-modal-scroll .cashier-manual-card,
+.cashier-modal-scroll .shop-product {
+  min-width: 0;
+  height: 100%;
+  box-sizing: border-box;
+}
+.cashier-modal-scroll .cashier-manual-photo,
+.cashier-modal-scroll .shop-product-img,
+.cashier-modal-scroll .shop-product-placeholder {
+  display: block;
+  max-width: 100%;
+}
+.cashier-modal-scroll .shop-product-img {
+  object-fit: contain;
+}
+@media (max-width: 900px) {
+  .cashier-modal-overlay--wide { padding: 12px; }
+  .cashier-modal--wide {
+    height: calc(100vh - 24px);
+    height: calc(100dvh - 24px);
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+    border-radius: 18px;
+  }
+  .cashier-modal--wide .cashier-modal-head { padding: 16px 18px 12px; }
+  .cashier-modal-scroll { padding: 14px 18px 20px; }
+  .cashier-modal--wide .cashier-modal-foot { padding-left: 18px; padding-right: 18px; }
+}
+@media (max-width: 640px) {
+  .cashier-modal-overlay--wide { padding: 8px; }
+  .cashier-modal--wide {
+    width: 100%;
+    height: calc(100vh - 16px);
+    height: calc(100dvh - 16px);
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+    border-radius: 16px;
+  }
+  .cashier-modal--wide .cashier-modal-head { padding: 14px 16px 10px; }
+  .cashier-modal--wide .cashier-modal-head h2 { font-size: 22px; }
+  .cashier-modal-scroll { padding: 12px 14px 18px; }
+  .cashier-modal--wide .cashier-modal-foot {
+    padding: 12px 14px calc(12px + env(safe-area-inset-bottom));
+  }
+  .cashier-modal--wide .cashier-modal-foot .cashier-pay-button {
+    min-width: min(220px, 100%);
+  }
+}

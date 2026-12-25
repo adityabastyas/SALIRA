@@ -2465,7 +2465,7 @@ export default function CashierPage() {
         </div>
       )}
       {correction && (
-        <div className="cashier-modal-overlay" onClick={() => { if (!corrBusy) setCorrection(null) }}>
+        <div className="cashier-modal-overlay cashier-modal-overlay--wide" onClick={() => { if (!corrBusy) setCorrection(null) }}>
           <div
             className="cashier-modal cashier-modal--wide"
             role="dialog"
@@ -2479,6 +2479,7 @@ export default function CashierPage() {
                 ×
               </button>
             </div>
+            <div className="cashier-modal-scroll">
             <p className="cashier-muted">
               Item lama menjadi <strong>Batal</strong> (dicoret, tetap tercatat
               untuk audit) dan diganti item pilihan di bawah ini.
@@ -2583,6 +2584,7 @@ export default function CashierPage() {
             {corrError && (
               <p className="cashier-alert cashier-alert--error" role="alert">{corrError}</p>
             )}
+            </div>
             <div className="cashier-modal-foot">
               <div className="cashier-qty-stepper" aria-label="Jumlah item pengganti">
                 <button type="button" aria-label="Kurangi jumlah" disabled={corrQty <= 1 || corrBusy} onClick={() => setCorrQty((q) => Math.max(1, q - 1))}>
@@ -2610,7 +2612,7 @@ export default function CashierPage() {
       )}
 
       {billShopOpen && selectedBill && (
-        <div className="cashier-modal-overlay" onClick={() => { if (!billShopBusy) setBillShopOpen(false) }}>
+        <div className="cashier-modal-overlay cashier-modal-overlay--wide" onClick={() => { if (!billShopBusy) setBillShopOpen(false) }}>
           <div
             className="cashier-modal cashier-modal--wide"
             role="dialog"
@@ -2624,6 +2626,7 @@ export default function CashierPage() {
                 ×
               </button>
             </div>
+            <div className="cashier-modal-scroll">
             <p className="cashier-muted">
               Ke tagihan Meja {selectedBill.table_number} ({selectedBill.bill_code}),
               total sekarang {formatYen(selectedBill.total)}. Dibayar sekali
@@ -2681,6 +2684,7 @@ export default function CashierPage() {
             {billShopError && (
               <p className="cashier-alert cashier-alert--error" role="alert">{billShopError}</p>
             )}
+            </div>
             <div className="cashier-modal-foot">
               <div className="cashier-qty-stepper" aria-label="Jumlah barang">
                 <button type="button" aria-label="Kurangi jumlah" disabled={!billShopProduct || billShopQty <= 1 || billShopBusy} onClick={() => billShopSetQty(billShopQty - 1)}>
