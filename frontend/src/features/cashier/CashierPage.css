@@ -761,33 +761,60 @@
   .cashier-tab { flex: 0 0 auto; min-height: 44px; }
 }
 
-/* Kartu Toko 25 Des: 6 kartu selebar layar laptop/tablet lebar.
-   Gambar utuh memenuhi area kartu tanpa bagian penting terpotong. */
+/* Kartu Toko elegan 25 Des (hasil rundingan AI, keputusan Muse):
+   6 kartu selebar layar, kartu putih, bayangan sangat tipis,
+   sudut 16px, foto tegak 4:5 besar utuh (contain, tidak terpotong),
+   nama tepat 2 baris, harga paling menonjol, stok kecil abu. */
 .shop-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; }
-.shop-product { padding: 0; overflow: hidden; border-radius: 18px; }
-.shop-product-main { gap: 6px; min-height: 44px; }
+.shop-product {
+  padding: 0; overflow: hidden; background: #ffffff;
+  border: 1px solid #eadfce; border-radius: 16px;
+  box-shadow: 0 1px 3px rgba(74,36,23,.07), 0 4px 12px rgba(74,36,23,.05);
+}
+.shop-product--selected {
+  border-color: #c2410c;
+  box-shadow: 0 0 0 2px rgba(194,65,12,.55), 0 4px 12px rgba(74,36,23,.08);
+}
+.shop-product-main { gap: 2px; min-height: 44px; }
 .shop-product-img, .shop-product-placeholder {
-  width: 100%; height: auto; aspect-ratio: 4 / 3; border-radius: 0;
-  object-fit: contain; background: #f7ead9;
+  width: 100%; height: auto; aspect-ratio: 4 / 5; border-radius: 0;
+  object-fit: contain; background: #fbf4e8;
 }
-.shop-product-placeholder { font-size: 52px; }
-.shop-product-badge { top: 10px; right: 10px; min-width: 34px; height: 34px; font-size: 1.05rem; }
+.shop-product-placeholder { font-size: 64px; color: #8b1e24; }
+.shop-product-badge {
+  top: 10px; right: 10px; min-width: 34px; height: 34px; font-size: 1.05rem;
+  background: #c2410c; box-shadow: 0 2px 6px rgba(74,36,23,.25);
+}
 .shop-product-name {
-  margin: 4px 12px 0; font-size: 1.12rem; font-weight: 800; line-height: 1.25;
+  margin: 10px 12px 0; font-size: 1.08rem; font-weight: 700; line-height: 1.25;
+  color: #2b1a10; min-height: 2.5em;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden;
 }
-.shop-product-price { margin: 0 12px; font-size: 1.3rem; }
-.shop-product-stock { margin: 0 12px 12px; font-size: .92rem; }
+.shop-product-price {
+  margin: 2px 12px 0; font-size: 1.42rem; font-weight: 900;
+  line-height: 1.15; color: #8b1e24; letter-spacing: -.01em;
+}
+.shop-product-stock {
+  margin: 2px 12px 10px; font-size: .82rem; font-weight: 500;
+  line-height: 1.2; color: #8a7a6b;
+}
 /* Baris kontrol tetap 25 Des: kartu align-items:flex-start membuat
    stepper menyusut selebar isi, angka jumlah terjepit tombol.
    Grid kolom tetap: - 48px, angka tengah, + 48px, tidak geser. */
 .shop-stepper {
-  align-self: stretch; width: auto; margin: 0 10px 10px;
+  align-self: stretch; width: auto; margin: 0 12px 12px;
   display: grid; grid-template-columns: 48px minmax(44px, 1fr) 48px;
   align-items: center; gap: 6px;
 }
 .shop-stepper button {
   width: 48px; height: 48px; min-width: 48px; padding: 0; flex: none;
   display: grid; place-items: center; line-height: 1;
+  border-radius: 999px; background: #8b1e24; color: #fff;
+  box-shadow: 0 2px 6px rgba(139,30,36,.25);
+}
+.shop-stepper button:disabled {
+  background: #efe3d3; color: #b49b7d; box-shadow: none;
 }
 .shop-stepper strong {
   min-width: 44px; text-align: center; font-size: 1.25rem;
