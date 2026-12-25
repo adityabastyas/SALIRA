@@ -379,3 +379,62 @@
   .kitchen-head-actions { gap: 6px; }
   .kitchen-head-actions .refresh-button { padding: 8px 12px; min-height: 40px; }
 }
+
+/* HP Dapur 25 Des: header ringkas, kartu satu kolom, tombol besar. */
+@media (max-width: 640px) {
+  .kitchen-page { overflow-x: clip; }
+  .kitchen-topbar { background: #e8bc85; border-bottom: 2px solid #f1cfa6; color: #221208; }
+  .kitchen-topbar-inner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 8px 12px 10px;
+  }
+  .kitchen-brand { color: #c2410c; font-size: 21px; line-height: 1; }
+  .kitchen-topbar-inner .staff-navbar { grid-column: 1 / -1; order: 3; }
+  .kitchen-topbar .staff-navbar-item { color: #221208; }
+  .kitchen-topbar .staff-navbar-item--active { background: #c2410c; color: #fff; }
+  .kitchen-user { min-width: 0; gap: 6px; }
+  .kitchen-user .muted {
+    max-width: 118px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #221208;
+  }
+  .logout-button {
+    min-height: 44px;
+    padding: 10px 14px;
+    background: #fff;
+    border-color: #f3d8b8;
+    color: #221208;
+    font-weight: 800;
+  }
+  .kitchen-main, .kitchen-main--narrow { padding: 14px 12px calc(56px + env(safe-area-inset-bottom)); }
+  .kitchen-head { display: grid; gap: 10px; margin-bottom: 12px; }
+  .kitchen-head h1 { font-size: 25px; line-height: 1.15; margin: 0 0 3px; }
+  .kitchen-head-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .kitchen-head-actions button { min-height: 48px; padding: 11px 10px; }
+  .login-card { margin-top: 12px; padding: 20px 18px; }
+  .field input { min-height: 50px; padding: 13px 12px; border-radius: 13px; }
+  .login-button { min-height: 54px; font-size: 17px; }
+  .order-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 12px; }
+  .order-card { padding: 16px 14px; border-radius: 16px; min-width: 0; }
+  .table-badge { font-size: 24px; }
+  .order-item { font-size: 17px; min-width: 0; }
+  .order-item-main { min-width: 0; overflow-wrap: anywhere; }
+  .order-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .cook-button, .ready-button, .cancel-button {
+    width: 100%;
+    min-width: 0;
+    min-height: 54px;
+    padding: 14px 16px;
+  }
+  .kitchen-empty { padding: 28px 18px; }
+  .alert button { min-height: 44px; padding-inline: 16px; }
+}
+@media (max-width: 380px) {
+  .kitchen-user .muted { display: none; }
+  .kitchen-head-actions { grid-template-columns: minmax(0, 1fr); }
+}

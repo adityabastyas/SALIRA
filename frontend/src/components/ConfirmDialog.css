@@ -81,3 +81,20 @@
     width: 100%;
   }
 }
+
+/* HP staf 25 Des: popup pas layar dan tombol besar. */
+@media (max-width: 640px) {
+  .confirm-overlay {
+    align-items: flex-end;
+    padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
+  }
+  .confirm-dialog {
+    max-width: 100%;
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+    padding: 20px 18px;
+    border-radius: 20px;
+  }
+  .confirm-title { font-size: 22px; line-height: 1.25; }
+  .confirm-cancel, .confirm-ok { min-height: 52px; font-size: 16px; }
+}

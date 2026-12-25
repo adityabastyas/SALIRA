@@ -22,3 +22,9 @@
   border-radius: 999px; background: #f3e7cf; color: #7a5518;
   font-size: 0.75rem; font-weight: 700; vertical-align: middle;
 }
+
+@media (max-width: 640px) {
+  .bill-audit-row { padding: 10px 12px; overflow-wrap: anywhere; }
+  .bill-audit-row--item { align-items: flex-start; }
+  .bill-audit-row--item > :last-child { flex: 0 0 auto; font-weight: 800; }
+}

@@ -81,3 +81,42 @@ button.staff-navbar-item {
   background: var(--orange);
   color: #fff;
 }
+
+/* HP staf 25 Des: navbar satu baris bisa digeser, tidak bertumpuk. */
+@media (max-width: 640px) {
+  .staff-navbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    min-width: 0;
+    max-width: 100%;
+    padding-bottom: 2px;
+  }
+  .staff-navbar::-webkit-scrollbar { display: none; }
+  .staff-navbar-item {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 10px 14px;
+  }
+  .staff-navbar-user { flex: 0 0 auto; margin-left: 4px; }
+  .staff-navbar-confirm {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    top: calc(env(safe-area-inset-top) + 76px);
+    z-index: 90;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--surface);
+    box-shadow: 0 16px 40px rgba(44,26,16,.28);
+  }
+  .staff-navbar-confirm-text { flex-basis: 100%; }
+  .staff-navbar-confirm-yes,
+  .staff-navbar-confirm-no { flex: 1; min-height: 48px; }
+  .staff-navbar--customer { padding: 8px 12px; }
+}

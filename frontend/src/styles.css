@@ -48,3 +48,11 @@ textarea {
 a {
   color: var(--orange-dark);
 }
+
+/* HP staf 25 Des: halaman tidak geser menyamping, sentuhan nyaman. */
+html, body { max-width: 100%; overflow-x: clip; }
+img, video, canvas, svg { max-width: 100%; }
+@media (max-width: 640px) {
+  body { -webkit-text-size-adjust: 100%; }
+  input, select, textarea { font-size: 16px; }
+}

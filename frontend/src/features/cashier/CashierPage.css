@@ -1011,3 +1011,150 @@
     min-width: min(220px, 100%);
   }
 }
+
+/* HP Kasir 25 Des: header ringkas, tab/kategori geser, kartu utama
+   satu kolom, produk tetap 2 kolom elegan, tombol sentuh besar,
+   modal pas HP, tanpa scroll menyamping. */
+@media (max-width: 640px) {
+  .cashier-page { overflow-x: clip; }
+  .cashier-topbar { background: #e8bc85; border-bottom: 2px solid #f1cfa6; color: #221208; }
+  .cashier-topbar-inner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 8px 12px 10px;
+  }
+  .cashier-brand { color: #c2410c; font-size: 21px; line-height: 1; }
+  .cashier-topbar-inner .staff-navbar { grid-column: 1 / -1; order: 3; }
+  .cashier-user { min-width: 0; gap: 6px; }
+  .cashier-user .cashier-muted {
+    max-width: 118px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cashier-logout-button { min-height: 44px; padding: 10px 14px; font-weight: 800; }
+  .cashier-main, .cashier-main--narrow { padding: 14px 12px calc(88px + env(safe-area-inset-bottom)); }
+  .cashier-head h1 { font-size: 25px; line-height: 1.15; margin: 0 0 3px; }
+  .cashier-head p { line-height: 1.4; }
+  .cashier-tabs {
+    margin: 14px -12px 0;
+    padding: 2px 12px 8px;
+    scroll-padding-inline: 12px;
+  }
+  .cashier-tab { min-height: 48px; padding: 12px 17px; font-size: 15px; }
+  .cashier-card { padding: 16px 14px; border-radius: 16px; min-width: 0; }
+  .cashier-bills-layout, .cashier-manual-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .cashier-login-card { margin-top: 12px; padding: 20px 18px; }
+  .cashier-field { margin: 12px 0; }
+  .cashier-field input, .cashier-field select, .cashier-field textarea {
+    min-height: 50px;
+    padding: 13px 12px;
+    border-radius: 13px;
+  }
+  .cashier-login-button, .cashier-pay-button { min-height: 54px; font-size: 17px; }
+  .cashier-check { align-items: center; min-height: 44px; }
+  .cashier-check input { width: 22px; height: 22px; flex: 0 0 auto; }
+  .cashier-category-pills {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    margin: 8px -14px 12px;
+    padding: 2px 14px 8px;
+    scroll-padding-inline: 14px;
+  }
+  .cashier-category-pills::-webkit-scrollbar { display: none; }
+  .cashier-category-pill { flex: 0 0 auto; min-height: 44px; padding: 10px 15px; }
+  .cashier-bill-button { min-height: 64px; padding: 14px; }
+  .cashier-bill-main { min-width: 0; overflow-wrap: anywhere; }
+  .cashier-bill-order-head { align-items: flex-start; }
+  .cashier-bill-item { gap: 8px; }
+  .cashier-bill-item > span { min-width: 0; overflow-wrap: anywhere; }
+  .cashier-edit-bill-button { min-height: 44px; padding: 10px 13px; }
+  .cashier-bill-shop { padding: 12px; }
+  .cashier-bill-shop-head { align-items: stretch; }
+  .cashier-bill-shop-head h3 { align-self: center; }
+  .cashier-row-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .cashier-row-actions button {
+    min-height: 48px;
+    padding: 11px 10px;
+    overflow-wrap: anywhere;
+  }
+  .cashier-row-actions .cashier-check { min-height: 48px; }
+  .cashier-quick-amounts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .cashier-quick-amounts button { min-height: 48px; padding: 11px 6px; }
+  .cashier-cart-line { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .cashier-cart-actions { justify-content: flex-end; }
+  .cashier-cart-actions button { min-width: 48px; min-height: 48px; padding: 10px 14px; }
+  .cashier-menu-list { max-height: none; overflow: visible; }
+  .cashier-menu-button { min-height: 56px; padding: 13px; }
+  .cashier-manual-grid, .shop-grid, .bill-shop-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .cashier-manual-card { padding: 9px; border-radius: 15px; min-width: 0; }
+  .cashier-manual-photo { height: 92px; }
+  .cashier-manual-name { font-size: 15px; line-height: 1.25; overflow-wrap: anywhere; }
+  .shop-product-name { margin-inline: 10px; font-size: 15px; }
+  .shop-product-price { margin-inline: 10px; font-size: 19px; }
+  .shop-product-stock { margin-inline: 10px; }
+  .shop-stepper {
+    margin: 0 8px 10px;
+    grid-template-columns: 42px minmax(30px, 1fr) 42px;
+    gap: 3px;
+  }
+  .shop-stepper button { width: 42px; height: 42px; min-width: 42px; }
+  .shop-stepper strong { min-width: 30px; font-size: 18px; }
+  .cashier-history-filters { grid-template-columns: minmax(0, 1fr); }
+  .cashier-history-filters button { min-height: 52px; width: 100%; }
+  .cashier-history-row { padding: 14px; overflow-wrap: anywhere; }
+  .cashier-history-head { display: grid; gap: 3px; }
+  .cashier-manual-cart--open {
+    max-height: calc(100dvh - 12px);
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+  }
+  .cashier-manual-cart-bar {
+    left: 12px;
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    min-height: 56px;
+  }
+  .cashier-modal-overlay {
+    align-items: flex-end;
+    padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
+    box-sizing: border-box;
+  }
+  .cashier-modal {
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(100dvh - 24px);
+    padding: 18px 16px;
+    border-radius: 20px;
+    overflow-x: hidden;
+  }
+  .cashier-modal-head h2 { font-size: 22px; line-height: 1.25; }
+  .cashier-modal-close { width: 44px; height: 44px; flex: 0 0 auto; }
+  .cashier-modal-foot { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .cashier-modal-foot .cashier-pay-button,
+  .cashier-modal-foot .cashier-cancel-button,
+  .cashier-modal-foot .cashier-danger-button { width: 100%; min-width: 0; min-height: 52px; }
+  .cashier-qty-stepper { justify-content: center; }
+  .cashier-qty-stepper button { width: 52px; height: 52px; }
+  .cashier-variant-option { align-items: center; min-height: 48px; }
+  .cashier-variant-option input { width: 22px; height: 22px; flex: 0 0 auto; }
+  .cashier-correction-preview { grid-template-columns: minmax(0, 1fr); }
+  .bill-shop-selection { flex-basis: 100%; }
+  .bill-shop-selection span { white-space: normal; overflow-wrap: anywhere; }
+  .cashier-alert button { min-height: 44px; padding-inline: 16px; }
+}
+@media (max-width: 380px) {
+  .cashier-user .cashier-muted { display: none; }
+  .cashier-row-actions { grid-template-columns: minmax(0, 1fr); }
+  .cashier-quick-amounts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .shop-stepper { grid-template-columns: 40px minmax(26px, 1fr) 40px; margin-inline: 6px; }
+  .shop-stepper button { width: 40px; height: 40px; min-width: 40px; }
+  .shop-stepper strong { min-width: 26px; }
+}
