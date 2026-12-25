@@ -299,17 +299,26 @@ export function correctOrderItem(orderId, itemId, { newMenuId, qty, reason, idem
   })
 }
 
-// Tambah barang toko ke tagihan meja yang belum lunas (dibayar sekali
-// bersama pesanan meja, bukan transaksi toko terpisah). Mengembalikan
-// tagihan terbaru; barangnya muncul di bill.shop_items[].
-export function addBillShopItem(tableId, { productId, qty, idemKey = '' }) {
+// Tambah banyak barang toko sekaligus ke tagihan meja yang belum
+// lunas (dibayar sekali bersama pesanan meja, bukan transaksi toko
+// terpisah). items: [{product_id, qty}, ...]. Backend memasukkan
+// semuanya atomik dalam satu transaksi dan mengembalikan tagihan
+// terbaru; barangnya muncul di bill.shop_items[].
+export function addBillShopItems(tableId, { items, idemKey = '' }) {
   return staffRequest(`/api/tables/${tableId}/bill/shop-items`, {
     method: 'POST',
     body: JSON.stringify({
-      product_id: productId,
-      qty,
+      items,
       idempotency_key: idemKey,
     }),
+  })
+}
+
+// Bentuk lama satu barang, tetap disediakan untuk pemanggil lama.
+export function addBillShopItem(tableId, { productId, qty, idemKey = '' }) {
+  return addBillShopItems(tableId, {
+    items: [{ product_id: productId, qty }],
+    idemKey,
   })
 }
 

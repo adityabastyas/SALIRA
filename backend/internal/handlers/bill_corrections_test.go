@@ -184,6 +184,13 @@ func (f *billEditFixture) addShop(t *testing.T, tableID, productID int64, qty in
 		map[string]any{"product_id": productID, "qty": qty, "idempotency_key": key})
 }
 
+func (f *billEditFixture) addShopBatch(t *testing.T, tableID int64, items []map[string]any, key string) (int, map[string]any) {
+	t.Helper()
+	return f.do(t, f.srv.AddBillShopItemByTable,
+		map[string]string{"id": fmt.Sprint(tableID)},
+		map[string]any{"items": items, "idempotency_key": key})
+}
+
 func (f *billEditFixture) removeShop(t *testing.T, tableID, itemID int64, reason, key string) (int, map[string]any) {
 	t.Helper()
 	return f.do(t, f.srv.RemoveBillShopItemByTable,
@@ -404,6 +411,104 @@ func TestGabungTokoStokSaatBayarExcluded(t *testing.T) {
 	}
 	if _, err := f.srv.computeBill(1); err != sql.ErrNoRows {
 		t.Fatalf("tagihan sesudah lunas harus kosong, err=%v", err)
+	}
+}
+
+func TestTambahBanyakBarangTokoSekaliAtomik(t *testing.T) {
+	f := setupBillEditTest(t)
+	order := f.order(t, 1, f.menuA, 1) // 1000 standar 10% -> 1100
+
+	// Pilih banyak barang sekaligus. Produk P sengaja dikirim dua
+	// baris (2 + 1) dan harus digabung menjadi qty 3, Q qty 1.
+	items := []map[string]any{
+		{"product_id": f.prodQ, "qty": 1},
+		{"product_id": f.prodP, "qty": 2},
+		{"product_id": f.prodP, "qty": 1},
+	}
+	status, resp := f.addShopBatch(t, 1, items, "tambah-banyak")
+	mustStatus(t, status, http.StatusCreated, resp)
+	if resp["duplicate"] != false {
+		t.Fatalf("batch pertama tidak boleh duplicate: %v", resp)
+	}
+	if added, _ := resp["corrections_added"].([]any); len(added) != 2 {
+		t.Fatalf("corrections_added harus 2 audit barang: %v", resp["corrections_added"])
+	}
+	// Stok belum berkurang saat tambah, hanya saat bayar.
+	if s := f.stock(t, "shop_products", f.prodP); s != 5 {
+		t.Fatalf("stok P sesudah batch %d mau 5", s)
+	}
+	bill := f.bill(t, 1)
+	// Menu 1000 + P 3x500 + Q 1080 = 3580. Pajak standar 100 +
+	// ringan round(2580 x 8%) 206 = 306. Total 3886.
+	if bill.Subtotal != 3580 || bill.TaxAmount != 306 || bill.Total != 3886 {
+		t.Fatalf("tagihan batch salah: subtotal=%d pajak=%d total=%d", bill.Subtotal, bill.TaxAmount, bill.Total)
+	}
+	if len(bill.ShopItems) != 2 || bill.ShopItems[0].ProductID != f.prodP || bill.ShopItems[0].Qty != 3 ||
+		bill.ShopItems[1].ProductID != f.prodQ || bill.ShopItems[1].Qty != 1 {
+		t.Fatalf("shop_items batch salah: %+v", bill.ShopItems)
+	}
+	if len(bill.Corrections) != 2 {
+		t.Fatalf("audit batch harus 2 baris: %+v", bill.Corrections)
+	}
+	// Audit berurutan: P menaikkan 1100 -> 2720, Q 2720 -> 3886.
+	if bill.Corrections[0].NewName != "Produk P" || bill.Corrections[0].BeforeTotal != 1100 ||
+		bill.Corrections[0].AfterTotal != 2720 || bill.Corrections[0].DeltaTotal != 1620 ||
+		bill.Corrections[1].NewName != "Produk Q" || bill.Corrections[1].BeforeTotal != 2720 ||
+		bill.Corrections[1].AfterTotal != 3886 || bill.Corrections[1].DeltaTotal != 1166 {
+		t.Fatalf("audit before/after batch salah: %+v", bill.Corrections)
+	}
+
+	// Replay batch yang sama (urutan klik beda) tidak menambah lagi.
+	status, resp = f.addShopBatch(t, 1, []map[string]any{
+		{"product_id": f.prodP, "qty": 3},
+		{"product_id": f.prodQ, "qty": 1},
+	}, "tambah-banyak")
+	mustStatus(t, status, http.StatusCreated, resp)
+	if resp["duplicate"] != true {
+		t.Fatalf("replay batch harus duplicate: %v", resp)
+	}
+	if n := f.count(t, "SELECT COUNT(*) FROM bill_shop_items WHERE status = 'active'"); n != 2 {
+		t.Fatalf("bill_shop_items aktif sesudah replay %d mau 2", n)
+	}
+	if n := f.count(t, "SELECT COUNT(*) FROM bill_corrections WHERE action = 'add_shop_item'"); n != 2 {
+		t.Fatalf("audit add sesudah replay %d mau 2", n)
+	}
+	// Kunci sama, isi batch beda -> 409.
+	status, resp = f.addShopBatch(t, 1, []map[string]any{
+		{"product_id": f.prodP, "qty": 3},
+		{"product_id": f.prodQ, "qty": 2},
+	}, "tambah-banyak")
+	mustStatus(t, status, http.StatusConflict, resp)
+
+	// Batch gagal harus atomik: satu barang tidak ditemukan atau
+	// stok kurang berarti barang lain tidak ikut masuk.
+	f.order(t, 2, f.menuA, 1)
+	status, resp = f.addShopBatch(t, 2, []map[string]any{
+		{"product_id": f.prodP, "qty": 1},
+		{"product_id": int64(999999), "qty": 1},
+	}, "batch-gagal-produk")
+	mustStatus(t, status, http.StatusBadRequest, resp)
+	status, resp = f.addShopBatch(t, 2, []map[string]any{
+		{"product_id": f.prodQ, "qty": 1},
+		{"product_id": f.prodP, "qty": 6},
+	}, "batch-gagal-stok")
+	mustStatus(t, status, http.StatusBadRequest, resp)
+	bill2 := f.bill(t, 2)
+	if len(bill2.ShopItems) != 0 || len(bill2.Corrections) != 0 || bill2.Total != 1100 {
+		t.Fatalf("batch gagal tidak boleh meninggalkan barang/audit: %+v", bill2)
+	}
+
+	// Bayar sekali: kedua barang lunas, stok P berkurang sekali.
+	status, resp = f.pay(t, order.BillCode, 3886, 3886, "bayar-batch")
+	mustStatus(t, status, http.StatusOK, resp)
+	if shopItems, _ := resp["shop_items"].([]any); len(shopItems) != 2 {
+		t.Fatalf("payment shop_items batch harus 2: %v", resp["shop_items"])
+	}
+	if s := f.stock(t, "shop_products", f.prodP); s != 2 {
+		t.Fatalf("stok P sesudah bayar batch %d mau 2", s)
+	}
+	if n := f.count(t, "SELECT COUNT(*) FROM payments"); n != 1 {
+		t.Fatalf("payments %d mau 1", n)
 	}
 }
 

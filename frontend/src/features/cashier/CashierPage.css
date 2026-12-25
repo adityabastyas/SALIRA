@@ -880,6 +880,14 @@
 }
 .cashier-danger-button:disabled, .cashier-cancel-button:disabled { opacity: .5; }
 .bill-shop-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.bill-shop-selection {
+  flex: 1 1 260px; min-width: 0; display: grid; gap: 2px;
+  color: #6b513f; font-size: .9rem;
+}
+.bill-shop-selection strong { color: #4a2417; font-size: 1rem; }
+.bill-shop-selection span {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 @media (max-width: 900px) {
   .bill-shop-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .cashier-correction-preview { grid-template-columns: 1fr; }

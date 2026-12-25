@@ -31,6 +31,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -303,8 +304,26 @@ func (s *Server) recalcOrderTx(tx txQueryer, orderID int64, cfg taxConfig) error
 	return nil
 }
 
+// billTotals adalah snapshot angka tagihan untuk audit satu baris.
+// Pada tambah banyak barang toko, tiap barang mendapat before/after
+// berurutan supaya selisih per barang tetap benar, bukan selisih
+// seluruh batch yang diulang di setiap baris audit.
+type billTotals struct {
+	subtotal  int
+	taxAmount int
+	total     int
+}
+
+func totalsOf(bill *Bill) *billTotals {
+	if bill == nil {
+		return nil
+	}
+	return &billTotals{subtotal: bill.Subtotal, taxAmount: bill.TaxAmount, total: bill.Total}
+}
+
 // correctionDraft adalah isi audit yang diisi aksi edit; before/after/
-// delta diisi kerangka executeBillCorrection dari tagihan meja.
+// delta diisi kerangka executeBillCorrection dari tagihan meja, kecuali
+// aksi batch yang mengisi before/after berurutan per baris.
 type correctionDraft struct {
 	orderID        *int64
 	oldOrderItemID *int64
@@ -319,6 +338,8 @@ type correctionDraft struct {
 	newQty         int
 	newPrice       int
 	newSubtotal    int
+	before         *billTotals
+	after          *billTotals
 }
 
 func ptrID(id int64) *int64 { return &id }
@@ -344,17 +365,37 @@ func (s *Server) existingCorrectionResponse(key, hash string) (map[string]any, b
 	return resp, true, false
 }
 
-// executeBillCorrection kerangka bersama tiga aksi Edit Tagihan:
-// anti-dobel dulu (replay tetap dijawab walau tagihan sudah lunas),
-// lalu kunci tagihan lunas/batal, hitung before, jalankan aksi,
-// hitung after, tulis audit + snapshot jawaban, commit, publish SSE.
-// anchorStatus adalah status order pemilik bill_code di URL ("" untuk
-// route meja): kode lama yang sudah lunas tidak boleh mengedit
-// tagihan tamu berikutnya di meja yang sama.
+// executeBillCorrection adalah bentuk satu baris dari
+// executeBillCorrections (tukar item, hapus barang toko, dan tambah
+// satu barang toko lama).
 func (s *Server) executeBillCorrection(
 	w http.ResponseWriter, r *http.Request, tableID int64, anchorStatus string,
 	action, idemKey, hash, reason string, successStatus int,
 	apply func(tx txQueryer, session string, before *Bill) (*correctionDraft, error),
+) {
+	s.executeBillCorrections(w, r, tableID, anchorStatus, action, idemKey, hash, reason, successStatus,
+		func(tx txQueryer, session string, before *Bill) ([]*correctionDraft, error) {
+			draft, err := apply(tx, session, before)
+			if err != nil {
+				return nil, err
+			}
+			return []*correctionDraft{draft}, nil
+		})
+}
+
+// executeBillCorrections kerangka bersama aksi Edit Tagihan:
+// anti-dobel dulu (replay tetap dijawab walau tagihan sudah lunas),
+// lalu kunci tagihan lunas/batal, hitung before, jalankan aksi,
+// hitung after, tulis audit per baris + snapshot jawaban, commit,
+// publish SSE. Semua baris batch berada dalam SATU transaksi: satu
+// barang gagal berarti tidak ada barang lain yang ikut masuk.
+// anchorStatus adalah status order pemilik bill_code di URL ("" untuk
+// route meja): kode lama yang sudah lunas tidak boleh mengedit
+// tagihan tamu berikutnya di meja yang sama.
+func (s *Server) executeBillCorrections(
+	w http.ResponseWriter, r *http.Request, tableID int64, anchorStatus string,
+	action, idemKey, hash, reason string, successStatus int,
+	apply func(tx txQueryer, session string, before *Bill) ([]*correctionDraft, error),
 ) {
 	if existing, ok, mismatch := s.existingCorrectionResponse(idemKey, hash); mismatch {
 		writeError(w, http.StatusConflict, idemPayloadMismatchMsg)
@@ -389,7 +430,7 @@ func (s *Server) executeBillCorrection(
 		writeError(w, http.StatusConflict, "tidak ada tagihan belum dibayar di meja ini")
 		return
 	}
-	draft, err := apply(tx, session, before)
+	drafts, err := apply(tx, session, before)
 	if err != nil {
 		if he, ok := err.(*httpError); ok {
 			writeError(w, he.status, he.msg)
@@ -398,63 +439,95 @@ func (s *Server) executeBillCorrection(
 		}
 		return
 	}
+	if len(drafts) == 0 {
+		writeError(w, http.StatusBadRequest, "tidak ada perubahan tagihan")
+		return
+	}
 	after, err := s.computeBillQ(tx, tableID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "gagal menghitung tagihan")
 		return
 	}
 	actor := currentUser(r)
-	res, err := tx.Exec(
-		`INSERT INTO bill_corrections(table_id, bill_session_id, order_id, action, actor_id, actor_username,
-			reason, old_order_item_id, new_order_item_id, bill_shop_item_id, product_id,
-			old_name, old_qty, old_price, old_subtotal, new_name, new_qty, new_price, new_subtotal,
-			delta_subtotal, delta_total, before_subtotal, before_tax_amount, before_total,
-			after_subtotal, after_tax_amount, after_total, idempotency_key, idempotency_hash, created_at)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		tableID, session, draft.orderID, action, actor.ID, actor.Username, reason,
-		draft.oldOrderItemID, draft.newOrderItemID, draft.billShopItemID, draft.productID,
-		draft.oldName, draft.oldQty, draft.oldPrice, draft.oldSubtotal,
-		draft.newName, draft.newQty, draft.newPrice, draft.newSubtotal,
-		after.Subtotal-before.Subtotal, after.Total-before.Total,
-		before.Subtotal, before.TaxAmount, before.Total,
-		after.Subtotal, after.TaxAmount, after.Total,
-		idemKey, hash, nowStr())
-	if err != nil {
-		if isUniqueErr(err) {
-			// Request bersamaan dengan kunci yang sama sudah
-			// tercatat: batalkan transaksi ini, jawab yang lama.
-			_ = tx.Rollback()
-			if existing, ok, mismatch := s.existingCorrectionResponse(idemKey, hash); mismatch {
-				writeError(w, http.StatusConflict, idemPayloadMismatchMsg)
-				return
-			} else if ok {
-				writeJSON(w, successStatus, existing)
-				return
-			}
+	correctionIDs := make([]int64, 0, len(drafts))
+	for i, draft := range drafts {
+		rowBefore := draft.before
+		if rowBefore == nil {
+			rowBefore = totalsOf(before)
 		}
-		writeError(w, http.StatusInternalServerError, "gagal menyimpan audit koreksi")
-		return
+		rowAfter := draft.after
+		if rowAfter == nil {
+			rowAfter = totalsOf(after)
+		}
+		// Baris pertama membawa kunci anti-dobel utama + snapshot
+		// jawaban. Baris batch berikutnya tidak membawa kunci
+		// sendiri: replay dikenali dari baris pertama dan seluruh
+		// batch tidak pernah masuk dua kali.
+		var rowKey any = idemKey
+		if i > 0 {
+			rowKey = nil
+		}
+		res, err := tx.Exec(
+			`INSERT INTO bill_corrections(table_id, bill_session_id, order_id, action, actor_id, actor_username,
+				reason, old_order_item_id, new_order_item_id, bill_shop_item_id, product_id,
+				old_name, old_qty, old_price, old_subtotal, new_name, new_qty, new_price, new_subtotal,
+				delta_subtotal, delta_total, before_subtotal, before_tax_amount, before_total,
+				after_subtotal, after_tax_amount, after_total, idempotency_key, idempotency_hash, created_at)
+			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			tableID, session, draft.orderID, action, actor.ID, actor.Username, reason,
+			draft.oldOrderItemID, draft.newOrderItemID, draft.billShopItemID, draft.productID,
+			draft.oldName, draft.oldQty, draft.oldPrice, draft.oldSubtotal,
+			draft.newName, draft.newQty, draft.newPrice, draft.newSubtotal,
+			rowAfter.subtotal-rowBefore.subtotal, rowAfter.total-rowBefore.total,
+			rowBefore.subtotal, rowBefore.taxAmount, rowBefore.total,
+			rowAfter.subtotal, rowAfter.taxAmount, rowAfter.total,
+			rowKey, hash, nowStr())
+		if err != nil {
+			if isUniqueErr(err) {
+				// Request bersamaan dengan kunci yang sama sudah
+				// tercatat: batalkan transaksi ini, jawab yang lama.
+				_ = tx.Rollback()
+				if existing, ok, mismatch := s.existingCorrectionResponse(idemKey, hash); mismatch {
+					writeError(w, http.StatusConflict, idemPayloadMismatchMsg)
+					return
+				} else if ok {
+					writeJSON(w, successStatus, existing)
+					return
+				}
+			}
+			writeError(w, http.StatusInternalServerError, "gagal menyimpan audit koreksi")
+			return
+		}
+		correctionID, _ := res.LastInsertId()
+		correctionIDs = append(correctionIDs, correctionID)
 	}
-	correctionID, _ := res.LastInsertId()
 
 	final, err := s.computeBillQ(tx, tableID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "gagal menghitung tagihan")
 		return
 	}
-	var correction *BillCorrection
-	for i := range final.Corrections {
-		if final.Corrections[i].ID == correctionID {
-			correction = &final.Corrections[i]
+	correctionsAdded := make([]*BillCorrection, 0, len(correctionIDs))
+	for _, correctionID := range correctionIDs {
+		for i := range final.Corrections {
+			if final.Corrections[i].ID == correctionID {
+				correctionsAdded = append(correctionsAdded, &final.Corrections[i])
+				break
+			}
 		}
+	}
+	var correction *BillCorrection
+	if len(correctionsAdded) > 0 {
+		correction = correctionsAdded[0]
 	}
 	billJSON, _ := json.Marshal(final)
 	resp := map[string]any{}
 	_ = json.Unmarshal(billJSON, &resp)
 	resp["correction"] = correction
+	resp["corrections_added"] = correctionsAdded
 	resp["duplicate"] = false
 	snapshot, _ := json.Marshal(resp)
-	if _, err := tx.Exec("UPDATE bill_corrections SET response_json = ? WHERE id = ?", string(snapshot), correctionID); err != nil {
+	if _, err := tx.Exec("UPDATE bill_corrections SET response_json = ? WHERE id = ?", string(snapshot), correctionIDs[0]); err != nil {
 		writeError(w, http.StatusInternalServerError, "gagal menyimpan audit koreksi")
 		return
 	}
@@ -463,8 +536,8 @@ func (s *Server) executeBillCorrection(
 		return
 	}
 	s.Broker.Publish("bill_updated", final)
-	if action == "replace_item" && draft.orderID != nil {
-		if o, err := s.getOrder(*draft.orderID); err == nil {
+	if action == "replace_item" && len(drafts) > 0 && drafts[0].orderID != nil {
+		if o, err := s.getOrder(*drafts[0].orderID); err == nil {
 			s.Broker.Publish("order_status", o)
 		}
 	}
@@ -792,17 +865,62 @@ func (s *Server) replaceBillItem(w http.ResponseWriter, r *http.Request, tableID
 
 // --- Tambah barang toko ke tagihan meja ---
 
+type addBillShopItemLine struct {
+	ProductID int64 `json:"product_id"`
+	Qty       int   `json:"qty"`
+}
+
 type addBillShopItemBody struct {
-	ProductID int64  `json:"product_id"`
-	Qty       int    `json:"qty"`
-	Reason    string `json:"reason"`
-	IdemKey   string `json:"idempotency_key"`
+	// Bentuk lama satu barang tetap diterima.
+	ProductID int64 `json:"product_id"`
+	Qty       int   `json:"qty"`
+	// Bentuk baru: banyak barang dipilih sekaligus, ditambah dalam
+	// satu transaksi. Kasir tidak lagi harus menekan Tambah berkali-kali.
+	Items   []addBillShopItemLine `json:"items"`
+	Reason  string                `json:"reason"`
+	IdemKey string                `json:"idempotency_key"`
+}
+
+// normalizedLines menggabungkan product_id yang sama, mengurutkan
+// menurut product_id (hash anti-dobel stabil walau urutan klik beda),
+// dan memvalidasi batas jumlah. Maks 100 jenis barang per batch.
+func (b addBillShopItemBody) normalizedLines() ([]addBillShopItemLine, string) {
+	raw := b.Items
+	if len(raw) == 0 {
+		raw = []addBillShopItemLine{{ProductID: b.ProductID, Qty: b.Qty}}
+	} else if b.ProductID != 0 || b.Qty != 0 {
+		return nil, "gunakan items saja untuk tambah banyak barang"
+	}
+	if len(raw) > 100 {
+		return nil, "maksimal 100 jenis barang toko sekali tambah"
+	}
+	byProduct := map[int64]int{}
+	for _, line := range raw {
+		if line.ProductID <= 0 {
+			return nil, "product_id wajib diisi"
+		}
+		if line.Qty <= 0 || line.Qty > 999 {
+			return nil, "jumlah produk harus 1-999"
+		}
+		byProduct[line.ProductID] += line.Qty
+		if byProduct[line.ProductID] > 999 {
+			return nil, "jumlah produk harus 1-999"
+		}
+	}
+	lines := make([]addBillShopItemLine, 0, len(byProduct))
+	for productID, qty := range byProduct {
+		lines = append(lines, addBillShopItemLine{ProductID: productID, Qty: qty})
+	}
+	sort.Slice(lines, func(i, j int) bool { return lines[i].ProductID < lines[j].ProductID })
+	return lines, ""
 }
 
 // POST /api/tables/{id}/bill/shop-items — staf.
 // POST /api/bills/{bill_code}/shop-items — staf.
-// Body: {product_id, qty, idempotency_key, reason?}. Tanpa PIN.
-// Stok toko tidak berkurang di sini, hanya saat PayBill.
+// Body baru: {items:[{product_id,qty},...], idempotency_key, reason?}.
+// Body lama {product_id, qty, idempotency_key, reason?} tetap diterima.
+// Tanpa PIN. Semua barang masuk atomik dalam satu transaksi; stok toko
+// tidak berkurang di sini, hanya saat PayBill.
 func (s *Server) AddBillShopItemByTable(w http.ResponseWriter, r *http.Request) {
 	if tableID, ok := s.resolveBillTableID(w, r); ok {
 		s.addBillShopItem(w, r, tableID, "")
@@ -830,83 +948,105 @@ func (s *Server) addBillShopItem(w http.ResponseWriter, r *http.Request, tableID
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	if body.ProductID <= 0 {
-		writeError(w, http.StatusBadRequest, "product_id wajib diisi")
+	lines, msg := body.normalizedLines()
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	if body.Qty <= 0 || body.Qty > 999 {
-		writeError(w, http.StatusBadRequest, "jumlah produk harus 1-999")
-		return
+	var hash string
+	if len(lines) == 1 {
+		// Hash bentuk lama dipertahankan supaya replay satu barang
+		// dari sebelum update tetap dikenali sebagai duplicate.
+		hash = payloadHash(map[string]any{
+			"action": "add_shop_item", "table_id": tableID,
+			"product_id": lines[0].ProductID, "qty": lines[0].Qty, "reason": reason,
+		})
+	} else {
+		hash = payloadHash(map[string]any{
+			"action": "add_shop_items", "table_id": tableID,
+			"items": lines, "reason": reason,
+		})
 	}
-	hash := payloadHash(map[string]any{
-		"action": "add_shop_item", "table_id": tableID,
-		"product_id": body.ProductID, "qty": body.Qty, "reason": reason,
-	})
 	cfg := s.taxConfig()
 	actor := currentUser(r)
 
-	s.executeBillCorrection(w, r, tableID, anchorStatus, "add_shop_item", body.IdemKey, hash, reason,
+	s.executeBillCorrections(w, r, tableID, anchorStatus, "add_shop_item", body.IdemKey, hash, reason,
 		http.StatusCreated,
-		func(tx txQueryer, session string, before *Bill) (*correctionDraft, error) {
-			var product struct {
-				name     string
-				price    int
-				stock    int
-				active   int
-				rateType string
-			}
-			err := tx.QueryRow("SELECT name, price, stock, is_active, tax_rate_type FROM shop_products WHERE id = ?", body.ProductID).
-				Scan(&product.name, &product.price, &product.stock, &product.active, &product.rateType)
-			if err == sql.ErrNoRows {
-				return nil, badRequest("produk toko tidak ditemukan")
-			}
-			if err != nil {
-				return nil, err
-			}
-			if product.active != 1 {
-				return nil, badRequest(fmt.Sprintf("produk %s sedang nonaktif", product.name))
-			}
-			// Cek stok saat tambah (tanpa mengurangi): total aktif
-			// produk ini di tagihan tidak boleh melebihi stok.
-			// Pengurangan atomiknya tetap saat PayBill, jadi meja
-			// lain yang membayar duluan bisa membuat stok kurang
-			// dan pembayaran meja ini ditolak utuh di sana.
-			if product.stock >= 0 {
-				var already int
-				_ = tx.QueryRow(
-					`SELECT COALESCE(SUM(qty), 0) FROM bill_shop_items
-					 WHERE bill_session_id = ? AND product_id = ? AND status = 'active'`,
-					session, body.ProductID).Scan(&already)
-				if already+body.Qty > product.stock {
-					return nil, badRequest(fmt.Sprintf("stok %s tinggal %d", product.name, product.stock-already))
-				}
-			}
+		func(tx txQueryer, session string, before *Bill) ([]*correctionDraft, error) {
 			// Snapshot pajak mengikuti tagihan: mode/enabled dari
 			// order terbaru, persen tarif dari rincian order itu
 			// kalau ada, selain itu pengaturan Admin saat ini.
 			latest := before.Orders[len(before.Orders)-1]
-			percent := percentForRateFromBreakdown(latest.TaxBreakdown, product.rateType)
-			if percent == 0 {
-				percent = cfg.percentFor(product.rateType)
+			drafts := make([]*correctionDraft, 0, len(lines))
+			rowBefore := totalsOf(before)
+			for _, line := range lines {
+				var product struct {
+					name     string
+					price    int
+					stock    int
+					active   int
+					rateType string
+				}
+				err := tx.QueryRow("SELECT name, price, stock, is_active, tax_rate_type FROM shop_products WHERE id = ?", line.ProductID).
+					Scan(&product.name, &product.price, &product.stock, &product.active, &product.rateType)
+				if err == sql.ErrNoRows {
+					return nil, badRequest("produk toko tidak ditemukan")
+				}
+				if err != nil {
+					return nil, err
+				}
+				if product.active != 1 {
+					return nil, badRequest(fmt.Sprintf("produk %s sedang nonaktif", product.name))
+				}
+				// Cek stok saat tambah (tanpa mengurangi): total aktif
+				// produk ini di tagihan tidak boleh melebihi stok.
+				// Pengurangan atomiknya tetap saat PayBill, jadi meja
+				// lain yang membayar duluan bisa membuat stok kurang
+				// dan pembayaran meja ini ditolak utuh di sana.
+				if product.stock >= 0 {
+					var already int
+					_ = tx.QueryRow(
+						`SELECT COALESCE(SUM(qty), 0) FROM bill_shop_items
+						 WHERE bill_session_id = ? AND product_id = ? AND status = 'active'`,
+						session, line.ProductID).Scan(&already)
+					if already+line.Qty > product.stock {
+						return nil, badRequest(fmt.Sprintf("stok %s tinggal %d", product.name, product.stock-already))
+					}
+				}
+				percent := percentForRateFromBreakdown(latest.TaxBreakdown, product.rateType)
+				if percent == 0 {
+					percent = cfg.percentFor(product.rateType)
+				}
+				subtotal := product.price * line.Qty
+				res, err := tx.Exec(
+					`INSERT INTO bill_shop_items(table_id, bill_session_id, product_id, name_snapshot,
+						price_snapshot, qty, subtotal, tax_rate_type, tax_percent_snapshot,
+						tax_enabled, tax_included, status, added_by, created_at)
+					 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+					tableID, session, line.ProductID, product.name, product.price, line.Qty,
+					subtotal, product.rateType, percent, boolInt(latest.TaxEnabled),
+					boolInt(latest.TaxIncluded), actor.ID, nowStr())
+				if err != nil {
+					return nil, err
+				}
+				shopItemID, _ := res.LastInsertId()
+				// Hitung ulang di dalam transaksi sesudah tiap barang
+				// supaya audit before/after/delta per barang berurutan
+				// dan benar, termasuk pembulatan pajak per kelompok.
+				current, err := s.computeBillQ(tx, tableID)
+				if err != nil {
+					return nil, err
+				}
+				rowAfter := totalsOf(current)
+				drafts = append(drafts, &correctionDraft{
+					orderID: ptrID(latest.ID), billShopItemID: ptrID(shopItemID),
+					productID: ptrID(line.ProductID),
+					newName:   product.name, newQty: line.Qty, newPrice: product.price, newSubtotal: subtotal,
+					before: rowBefore, after: rowAfter,
+				})
+				rowBefore = rowAfter
 			}
-			subtotal := product.price * body.Qty
-			res, err := tx.Exec(
-				`INSERT INTO bill_shop_items(table_id, bill_session_id, product_id, name_snapshot,
-					price_snapshot, qty, subtotal, tax_rate_type, tax_percent_snapshot,
-					tax_enabled, tax_included, status, added_by, created_at)
-				 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
-				tableID, session, body.ProductID, product.name, product.price, body.Qty,
-				subtotal, product.rateType, percent, boolInt(latest.TaxEnabled),
-				boolInt(latest.TaxIncluded), actor.ID, nowStr())
-			if err != nil {
-				return nil, err
-			}
-			shopItemID, _ := res.LastInsertId()
-			return &correctionDraft{
-				orderID: ptrID(latest.ID), billShopItemID: ptrID(shopItemID),
-				productID: ptrID(body.ProductID),
-				newName:   product.name, newQty: body.Qty, newPrice: product.price, newSubtotal: subtotal,
-			}, nil
+			return drafts, nil
 		})
 }
 

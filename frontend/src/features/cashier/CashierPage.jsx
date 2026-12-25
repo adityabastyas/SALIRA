@@ -4,7 +4,7 @@ import StaffNavbar from '../../components/StaffNavbar.jsx'
 import { downloadRecapPdf, periodLabel, periodSlug, printRecap } from '../../api/rekap.js'
 import {
   ApiError,
-  addBillShopItem,
+  addBillShopItems,
   clearStaffAuth,
   correctOrderItem,
   createManualOrder,
@@ -133,10 +133,10 @@ function stockLabel(menu) {
 }
 
 
-function ProductCard({ p, qty, onAdd, onRemove }) {
+function ProductCard({ p, qty, onAdd, onRemove, maxQty = Infinity }) {
   return (
     <div className={qty > 0 ? 'shop-product shop-product--selected' : 'shop-product'}>
-      <button type="button" className="shop-product-main" disabled={p.stock === 0} onClick={onAdd}>
+      <button type="button" className="shop-product-main" disabled={p.stock === 0 || qty >= maxQty} onClick={onAdd}>
         {p.image_url ? <img src={p.image_url} alt="" className="shop-product-img" /> : <span className="shop-product-placeholder">{p.name.charAt(0)}</span>}
         {qty > 0 && <span className="shop-product-badge">{qty}</span>}
         <strong className="shop-product-name">{p.name}</strong>
@@ -146,7 +146,7 @@ function ProductCard({ p, qty, onAdd, onRemove }) {
       <div className="shop-stepper">
         <button type="button" aria-label={`Kurangi ${p.name}`} disabled={!qty} onClick={onRemove}>−</button>
         <strong>{qty || 0}</strong>
-        <button type="button" aria-label={`Tambah ${p.name}`} disabled={p.stock === 0} onClick={onAdd}>+</button>
+        <button type="button" aria-label={`Tambah ${p.name}`} disabled={p.stock === 0 || qty >= maxQty} onClick={onAdd}>+</button>
       </div>
     </div>
   )
@@ -307,8 +307,9 @@ export default function CashierPage() {
   const [billShopLoading, setBillShopLoading] = useState(false)
   const [billShopSearch, setBillShopSearch] = useState('')
   const [billShopCategory, setBillShopCategory] = useState('all')
-  const [billShopProductId, setBillShopProductId] = useState(null)
-  const [billShopQty, setBillShopQty] = useState(1)
+  // Pilihan barang toko untuk tagihan meja: product_id -> qty.
+  // Banyak barang bisa dipilih sekaligus sebelum ditambah satu kali.
+  const [billShopCart, setBillShopCart] = useState({})
   const [billShopBusy, setBillShopBusy] = useState(false)
   const [billShopError, setBillShopError] = useState('')
   const [billShopNotice, setBillShopNotice] = useState('')
@@ -714,8 +715,20 @@ export default function CashierPage() {
     ).sort((a, b) => a.name.localeCompare(b.name, 'id', { sensitivity: 'base' }) || a.id - b.id)
   }, [shopProducts, billShopCategory, billShopSearch])
 
-  const billShopProduct = shopProducts.find((product) => product.id === billShopProductId) || null
   const billShopItems = (selectedBill?.shop_items || [])
+  const billShopCartLines = useMemo(
+    () => shopProducts
+      .filter((product) => (billShopCart[product.id] || 0) > 0)
+      .map((product) => ({
+        ...product,
+        qty: billShopCart[product.id],
+        subtotal: product.price * billShopCart[product.id],
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'id', { sensitivity: 'base' }) || a.id - b.id),
+    [shopProducts, billShopCart],
+  )
+  const billShopCartQty = billShopCartLines.reduce((sum, line) => sum + line.qty, 0)
+  const billShopCartSubtotal = billShopCartLines.reduce((sum, line) => sum + line.subtotal, 0)
   const billShopSubtotal = billShopItems
     .filter((item) => !isVoidedLine(item))
     .reduce((sum, item) => sum + Number(item.subtotal || 0), 0)
@@ -822,8 +835,7 @@ export default function CashierPage() {
     setBillShopOpen(true)
     setBillShopSearch('')
     setBillShopCategory('all')
-    setBillShopProductId(null)
-    setBillShopQty(1)
+    setBillShopCart({})
     setBillShopError('')
     setBillShopNotice('')
     setBillShopLoading(true)
@@ -833,45 +845,68 @@ export default function CashierPage() {
       .finally(() => setBillShopLoading(false))
   }
 
-  function billShopSelect(product) {
-    if (product.stock === 0 || billShopBusy) return
-    if (billShopProductId === product.id) {
-      const cap = product.stock > 0 ? product.stock : 99
-      setBillShopQty((qty) => Math.min(cap, qty + 1))
-    } else {
-      setBillShopProductId(product.id)
-      setBillShopQty(1)
-    }
+  // Batas qty pilihan: stok dikurangi barang yang sama yang sudah
+  // aktif di tagihan meja ini. Stok tidak dilacak (-1) maks 99.
+  function billShopCap(product) {
+    if (product.stock === 0) return 0
+    if (product.stock < 0) return 99
+    const already = billShopItems
+      .filter((item) => item.product_id === product.id && !isVoidedLine(item))
+      .reduce((sum, item) => sum + Number(item.qty || 0), 0)
+    return Math.max(0, product.stock - already)
   }
 
-  function billShopSetQty(qty) {
-    const cap = billShopProduct?.stock > 0 ? billShopProduct.stock : 99
-    setBillShopQty(Math.max(1, Math.min(cap, qty)))
+  function billShopAdd(product) {
+    if (billShopBusy) return
+    const cap = billShopCap(product)
+    if (cap <= 0) return
+    setBillShopCart((prev) => ({
+      ...prev,
+      [product.id]: Math.min(cap, (prev[product.id] || 0) + 1),
+    }))
+    setBillShopError('')
+  }
+
+  function billShopRemove(product) {
+    if (billShopBusy) return
+    setBillShopCart((prev) => {
+      const qty = (prev[product.id] || 0) - 1
+      const next = { ...prev }
+      if (qty <= 0) delete next[product.id]
+      else next[product.id] = qty
+      return next
+    })
+    setBillShopError('')
   }
 
   async function confirmAddBillShop() {
-    if (!selectedBill || !billShopProduct || billShopBusy) return
-    const product = billShopProduct
-    const qty = billShopQty
-    const idemKind = `bill-shop-add-${selectedBill.table_id}-${product.id}`
+    if (!selectedBill || billShopCartLines.length === 0 || billShopBusy) return
+    const lines = billShopCartLines
+    const items = lines
+      .map((line) => ({ product_id: line.id, qty: line.qty }))
+      .sort((a, b) => a.product_id - b.product_id)
+    const itemCount = lines.reduce((sum, line) => sum + line.qty, 0)
+    const subtotal = lines.reduce((sum, line) => sum + line.subtotal, 0)
+    // Kunci anti-dobel mengikuti isi pilihan persis: klik ulang /
+    // respons hilang dengan pilihan sama tidak menambah dua kali,
+    // sedangkan pilihan yang diubah memakai kunci baru.
+    const signature = items.map((item) => `${item.product_id}:${item.qty}`).join(',')
+    const idemKind = `bill-shop-add-${selectedBill.table_id}-${signature}`
     setBillShopBusy(true)
     setBillShopError('')
     setBillShopNotice('')
     try {
-      const bill = await addBillShopItem(selectedBill.table_id, {
-        productId: product.id,
-        qty,
+      const bill = await addBillShopItems(selectedBill.table_id, {
+        items,
         idemKey: persistentIdemKey(idemKind),
       })
       clearIdemKey(idemKind)
+      setBillShopCart({})
+      setBillShopOpen(false)
       applyBill(bill,
-        `${product.name} × ${qty} masuk tagihan Meja ${bill.table_number}. ` +
-        `Total sekarang ${formatYen(bill.total)}. Isi uang dibayar lagi sesuai total baru.`)
-      setBillShopNotice(
-        `${product.name} × ${qty} ditambahkan. Total tagihan sekarang ${formatYen(bill.total)}. ` +
-        'Tambah barang lain atau tekan Selesai.')
-      setBillShopProductId(null)
-      setBillShopQty(1)
+        `${lines.length} jenis barang toko (${itemCount} pcs, ${formatYen(subtotal)}) ` +
+        `masuk tagihan Meja ${bill.table_number}. Total sekarang ${formatYen(bill.total)}. ` +
+        'Isi uang dibayar lagi sesuai total baru.')
       try { setShopProducts(await getShopProducts()) } catch { /* barang sudah tercatat */ }
     } catch (err) {
       if (!handleAuthError(err)) setBillShopError(err.message)
@@ -2629,8 +2664,9 @@ export default function CashierPage() {
             <div className="cashier-modal-scroll">
             <p className="cashier-muted">
               Ke tagihan Meja {selectedBill.table_number} ({selectedBill.bill_code}),
-              total sekarang {formatYen(selectedBill.total)}. Dibayar sekali
-              bersama pesanan meja.
+              total sekarang {formatYen(selectedBill.total)}. Ketuk banyak barang
+              sekaligus, atur jumlahnya di tiap kartu, lalu tekan Tambah Semua.
+              Dibayar sekali bersama pesanan meja.
             </p>
             <label className="cashier-field">
               <span>Cari barang</span>
@@ -2669,12 +2705,10 @@ export default function CashierPage() {
                 <ProductCard
                   key={product.id}
                   p={product}
-                  qty={billShopProductId === product.id ? billShopQty : 0}
-                  onAdd={() => billShopSelect(product)}
-                  onRemove={() => {
-                    if (billShopQty <= 1) { setBillShopProductId(null); setBillShopQty(1) }
-                    else setBillShopQty(billShopQty - 1)
-                  }}
+                  qty={billShopCart[product.id] || 0}
+                  maxQty={billShopCap(product)}
+                  onAdd={() => billShopAdd(product)}
+                  onRemove={() => billShopRemove(product)}
                 />
               ))}
             </div>
@@ -2685,29 +2719,34 @@ export default function CashierPage() {
               <p className="cashier-alert cashier-alert--error" role="alert">{billShopError}</p>
             )}
             </div>
-            <div className="cashier-modal-foot">
-              <div className="cashier-qty-stepper" aria-label="Jumlah barang">
-                <button type="button" aria-label="Kurangi jumlah" disabled={!billShopProduct || billShopQty <= 1 || billShopBusy} onClick={() => billShopSetQty(billShopQty - 1)}>
-                  −
-                </button>
-                <span>{billShopProduct ? billShopQty : 0}</span>
-                <button type="button" aria-label="Tambah jumlah" disabled={!billShopProduct || billShopBusy} onClick={() => billShopSetQty(billShopQty + 1)}>
-                  +
-                </button>
+            <div className="cashier-modal-foot bill-shop-modal-foot">
+              <div className="bill-shop-selection" aria-live="polite">
+                {billShopCartLines.length === 0 ? (
+                  <span>Belum ada barang dipilih</span>
+                ) : (
+                  <>
+                    <strong>
+                      {billShopCartLines.length} jenis · {billShopCartQty} pcs · {formatYen(billShopCartSubtotal)}
+                    </strong>
+                    <span>
+                      {billShopCartLines.map((line) => `${line.name} × ${line.qty}`).join(', ')}
+                    </span>
+                  </>
+                )}
               </div>
               <button type="button" className="cashier-cancel-button" disabled={billShopBusy} onClick={() => setBillShopOpen(false)}>
-                {billShopNotice ? 'Selesai' : 'Batal'}
+                Batal
               </button>
               <button
                 type="button"
                 className="cashier-pay-button"
-                disabled={billShopBusy || !billShopProduct}
+                disabled={billShopBusy || billShopCartLines.length === 0}
                 onClick={confirmAddBillShop}
               >
                 {billShopBusy
                   ? 'Menambahkan…'
-                  : billShopProduct
-                    ? `Tambah ke Tagihan · ${billShopProduct.name} × ${billShopQty} = ${formatYen(billShopProduct.price * billShopQty)}`
+                  : billShopCartLines.length > 0
+                    ? `Tambah Semua ke Tagihan · ${billShopCartQty} pcs = ${formatYen(billShopCartSubtotal)}`
                     : 'Pilih barang dulu'}
               </button>
             </div>
