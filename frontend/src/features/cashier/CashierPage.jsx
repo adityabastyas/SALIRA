@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ConfirmDialog from '../../components/ConfirmDialog.jsx'
 import StaffNavbar from '../../components/StaffNavbar.jsx'
-import { downloadRecapPdf, periodLabel, periodSlug, printRecap } from '../../api/rekap.js'
+import { downloadRecapPdf, periodLabel, periodSlug, printRecap, recapSalesRows } from '../../api/rekap.js'
 import {
   ApiError,
   addBillShopItems,
@@ -434,7 +434,7 @@ export default function CashierPage() {
         to: range.to,
         limit: 500,
       })
-      if (rows.length === 0) {
+      if (recapSalesRows(rows).length === 0) {
         setRekapMessage('Belum ada pembayaran untuk filter ini, tidak ada yang dicetak/diunduh.')
         return
       }
@@ -458,7 +458,7 @@ export default function CashierPage() {
       if (kind === 'pdf') downloadRecapPdf(args)
       else if (kind === 'print-detail') {
         const details = {}
-        for (const row of rows) {
+        for (const row of recapSalesRows(rows)) {
           try { details[row.payment_id] = (await getHistoryDetail(row.payment_id)).items } catch { details[row.payment_id] = [] }
         }
         printRecap({ ...args, details })

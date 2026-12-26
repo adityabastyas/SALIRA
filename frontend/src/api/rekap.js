@@ -124,12 +124,17 @@ export function periodSlug(filter = {}) {
 // Ringkasan rekap dari baris history. salesTotal = jumlah total
 // tagihan; paidTotal/changeTotal hanya untuk kolom rincian/total
 // tabel, bukan pemasukan.
+export function recapSalesRows(rows = []) {
+  // Tagihan dibatalkan hanya audit di History: tidak tampil di cetak
+  // rekap ringkas/lengkap/PDF dan tidak masuk total penjualan.
+  return rows.filter((row) => row.source !== 'batal')
+}
+
 export function buildRecap(rows = []) {
-  // Audit pembatalan bukan penjualan: tidak dihitung jumlah/total.
-  const salesRows = rows.filter((row) => row.source !== 'batal')
+  const salesRows = recapSalesRows(rows)
   const recap = {
     count: salesRows.length,
-    cancelledCount: rows.length - salesRows.length,
+    cancelledCount: 0,
     promoTotal: 0,
     subtotalTotal: 0,
     taxTotal: 0,
@@ -217,12 +222,12 @@ function enqueueRekapPrint(html) {
 
 export function printRecap({ rows = [], period = '', printedBy = '-', truncated = false, printedAt, details = null } = {}) {
   const recap = buildRecap(rows)
-  const detailRows = rows
+  const detailRows = recapSalesRows(rows)
     .map(
       (row) => `<tr>
         <td>${escapeHtml(formatDateTime(row.created_at))}</td>
-        <td class="c">${escapeHtml(row.source === 'toko' ? 'Toko' : row.source === 'tabehodai' ? 'Tabehodai' : row.source === 'batal' ? `Batal ${row.table_number}` : row.table_number)}</td>
-        <td>${escapeHtml(row.bill_code)}${row.corrected ? ' (Terkoreksi)' : ''}${row.source === 'batal' ? ' (Dibatalkan)' : ''}${row.promo_discount ? `<br>Promo -${formatYen(row.promo_discount)}` : ''}</td>
+        <td class="c">${escapeHtml(row.source === 'toko' ? 'Toko' : row.source === 'tabehodai' ? 'Tabehodai' : row.table_number)}</td>
+        <td>${escapeHtml(row.bill_code)}${row.corrected ? ' (Terkoreksi)' : ''}${row.promo_discount ? `<br>Promo -${formatYen(row.promo_discount)}` : ''}</td>
         <td>${escapeHtml(row.cashier || '-')}</td>
         <td class="r">${formatYen(row.subtotal)}</td>
         <td class="r">${formatYen(row.tax_amount)}</td>
@@ -262,7 +267,6 @@ export function printRecap({ rows = [], period = '', printedBy = '-', truncated 
   ${truncated ? `<p class="warning">${escapeHtml(TRUNCATED_WARNING)}</p>` : ''}
   <table class="summary">
     <tr><td>Jumlah tagihan</td><td><strong>${recap.count}</strong></td></tr>
-    ${recap.cancelledCount ? `<tr><td>Tagihan dibatalkan</td><td>${recap.cancelledCount} (tidak dihitung penjualan)</td></tr>` : ''}
     ${recap.promoTotal ? `<tr><td>Promo paket</td><td>-${formatYen(recap.promoTotal)}</td></tr>` : ''}
     <tr><td>Subtotal</td><td>${formatYen(recap.subtotalTotal)}</td></tr>
     <tr><td>Pajak konsumsi</td><td>${formatYen(recap.taxTotal)}</td></tr>
@@ -408,8 +412,8 @@ export function buildRecapPdfBytes({
   function rowCells(row) {
     return [
       formatDateTime(row.created_at),
-      row.source === 'toko' ? 'Toko' : row.source === 'tabehodai' ? 'Hodai' : row.source === 'batal' ? `Batal ${row.table_number}` : String(row.table_number ?? '-'),
-      truncateText(`${row.bill_code}${row.corrected ? '*' : ''}${row.source === 'batal' ? ' BATAL' : ''}`, 14),
+      row.source === 'toko' ? 'Toko' : row.source === 'tabehodai' ? 'Hodai' : String(row.table_number ?? '-'),
+      truncateText(`${row.bill_code}${row.corrected ? '*' : ''}`, 14),
       truncateText(row.cashier || '-', 13),
       formatYen(row.subtotal),
       formatYen(row.tax_amount),
@@ -447,7 +451,6 @@ export function buildRecapPdfBytes({
   text(margin, 740, 'F2', 11, 'Ringkasan')
   const summaryLines = [
     ['Jumlah tagihan', String(recap.count), 'F1'],
-    ...(recap.cancelledCount ? [['Dibatalkan', `${recap.cancelledCount} (bukan penjualan)`, 'F1']] : []),
     ...(recap.promoTotal ? [['Promo paket', `-${formatYen(recap.promoTotal)}`, 'F1']] : []),
     ['Subtotal', formatYen(recap.subtotalTotal), 'F1'],
     ['Pajak konsumsi', formatYen(recap.taxTotal), 'F1'],
@@ -477,7 +480,7 @@ export function buildRecapPdfBytes({
     y = tableHeader(762)
   }
 
-  for (const row of rows) {
+  for (const row of recapSalesRows(rows)) {
     if (y < bottomLimit) newPage()
     drawRow(rowCells(row), y, 'F1')
     hline(y - 4, 0.4, 0.85)

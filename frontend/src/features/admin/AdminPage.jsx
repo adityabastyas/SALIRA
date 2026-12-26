@@ -46,7 +46,7 @@ import {
 } from '../../api/client.js'
 import MenuPhoto from '../../components/MenuPhoto.jsx'
 import StaffNavbar from '../../components/StaffNavbar.jsx'
-import { downloadRecapPdf, periodLabel, periodSlug, printRecap } from '../../api/rekap.js'
+import { downloadRecapPdf, periodLabel, periodSlug, printRecap, recapSalesRows } from '../../api/rekap.js'
 import { photoForMenu } from '../../api/menuPhotos.js'
 import ConfirmDialog from '../../components/ConfirmDialog.jsx'
 import { HistoryDetailView } from '../../components/BillAudit.jsx'
@@ -516,7 +516,7 @@ export default function AdminPage() {
         to: range.to,
         limit: 500,
       })
-      if (rows.length === 0) {
+      if (recapSalesRows(rows).length === 0) {
         setNotice('Belum ada pembayaran untuk filter ini, tidak ada yang dicetak/diunduh.')
         return
       }
