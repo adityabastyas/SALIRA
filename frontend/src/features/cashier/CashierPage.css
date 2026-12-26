@@ -1166,3 +1166,28 @@
   .cashier-danger-zone { flex-direction: column; align-items: stretch; }
   .cashier-danger-zone .cashier-danger-button { width: 100%; min-height: 52px; }
 }
+
+/* Detail Tagihan 26 Des: Edit/Hapus terpisah, chips alasan,
+   footer total/pajak/Bayar sticky, Batalkan terpisah di bawahnya. */
+.cashier-bill-item-actions { display: inline-flex; gap: 14px; align-items: center; flex-shrink: 0; }
+.cashier-delete-item-button {
+  border: 1.5px solid var(--red, #b3261e); color: var(--red, #b3261e);
+  background: #fff; border-radius: 999px; padding: 8px 16px; font-weight: 800; cursor: pointer;
+}
+.cashier-reason-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 14px; }
+.cashier-bill-sticky-footer {
+  position: sticky; bottom: 10px; z-index: 6;
+  display: flex; gap: 14px; align-items: center;
+  background: var(--surface, #fffdf8); border: 1px solid var(--line, #e3cfb4);
+  border-radius: 16px; padding: 12px 14px; margin-top: 10px;
+  box-shadow: 0 10px 24px rgba(74, 36, 23, 0.18);
+}
+.cashier-bill-sticky-summary { display: grid; gap: 2px; min-width: 0; }
+.cashier-bill-sticky-summary span { color: var(--muted); font-size: 0.85rem; }
+.cashier-bill-sticky-summary strong { font-size: 1.05rem; }
+.cashier-bill-sticky-footer .cashier-pay-button { flex: 1; margin-top: 0; }
+.cashier-danger-zone { margin-top: 26px; }
+@media (max-width: 640px) {
+  .cashier-bill-item-actions { gap: 10px; }
+  .cashier-bill-sticky-footer { flex-direction: column; align-items: stretch; }
+}

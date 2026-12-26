@@ -542,9 +542,17 @@ func (s *Server) executeBillCorrections(
 		return
 	}
 	s.Broker.Publish("bill_updated", final)
-	if action == "replace_item" && len(drafts) > 0 && drafts[0].orderID != nil {
+	if len(drafts) > 0 && drafts[0].orderID != nil {
 		if o, err := s.getOrder(*drafts[0].orderID); err == nil {
-			s.Broker.Publish("order_status", o)
+			o.RoutingMode = s.routingMode()
+			if action == "add_menu_item" {
+				// Makanan tambahan = order baru: dapur/kasir menerima
+				// seperti pesanan masuk (bunyi + tiket antrean kasir).
+				s.Broker.Publish("order_created", o)
+			} else if action == "replace_item" || action == "remove_item" {
+				// Dapur diberi tahu item ditukar/dihapus (void).
+				s.Broker.Publish("order_status", o)
+			}
 		}
 	}
 	writeJSON(w, successStatus, resp)

@@ -1,0 +1,8 @@
+-- Migrasi 012: Detail Tagihan — Hapus item menu (void + audit) dan
+-- Tambah Makanan menu restoran ke tagihan meja.
+-- Perubahan skemanya hanya melebarkan CHECK action bill_corrections
+-- dengan 'remove_item' dan 'add_menu_item'. SQLite tidak bisa mengubah
+-- CHECK di tempat, jadi pembuatan ulang tabel + penyalinan baris audit
+-- lama dilakukan EnsureBillFoodDeleteSchema di internal/db/db.go
+-- (aman dijalankan setiap start, database baru maupun live lama).
+-- File ini dokumentasi migrasi; tidak ada DDL yang dijalankan dari sini.

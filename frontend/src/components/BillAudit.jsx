@@ -60,10 +60,16 @@ export function correctionLines(correction) {
   const action = String(pick(c, ['action', 'type', 'correction_type', 'kind']) || '').toLowerCase()
   const isShopRemoval = action.includes('shop') && (action.includes('remov') || action.includes('delet') || action.includes('hapus'))
   const isShopAdd = action.includes('shop') && (action.includes('add') || action.includes('tambah'))
+  const isMenuAdd = action === 'add_menu_item'
+  const isItemRemove = action === 'remove_item'
 
   let what
   if (isShopRemoval) {
     what = `menghapus barang toko ${oldName || newName || ''}${oldQty ? ` × ${oldQty}` : ''}`.trim()
+  } else if (isItemRemove) {
+    what = `menghapus ${oldName || newName || ''}${oldQty ? ` × ${oldQty}` : ''}`.trim()
+  } else if (isMenuAdd) {
+    what = `menambah makanan ${newName || oldName || ''}${newQty ? ` × ${newQty}` : ''}`.trim()
   } else if (isShopAdd) {
     what = `menambah barang toko ${newName || oldName || ''}${newQty ? ` × ${newQty}` : ''}`.trim()
   } else if (oldName && newName && oldName !== newName) {

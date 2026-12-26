@@ -58,6 +58,10 @@ var editTagihanSQL string
 //go:embed migrations/011_promo_batal_edit_history.sql
 var promoBatalEditHistorySQL string
 
+//go:embed migrations/012_detail_tagihan_makanan_hapus.sql
+var detailTagihanMakananHapusSQL string
+var _ = detailTagihanMakananHapusSQL
+
 func main() {
 	loadEnvFile(".env") // file .env opsional; kalau tidak ada, pakai environment biasa
 
@@ -145,6 +149,10 @@ func main() {
 		logger.Error("gagal migrasi promo/batal/edit history", "error", err)
 		os.Exit(1)
 	}
+	if err := db.EnsureBillFoodDeleteSchema(conn); err != nil {
+		logger.Error("gagal migrasi detail tagihan makanan/hapus", "error", err)
+		os.Exit(1)
+	}
 
 	srv := &handlers.Server{
 		DB:        conn,
@@ -219,6 +227,8 @@ func registerRoutes(mux *http.ServeMux, srv *handlers.Server) {
 	mux.HandleFunc("POST /api/tables/{id}/bill/shop-items", staff(srv.AddBillShopItemByTable))
 	mux.HandleFunc("POST /api/bills/{bill_code}/shop-items", staff(srv.AddBillShopItemByCode))
 	mux.HandleFunc("POST /api/orders/{id}/items/{item_id}/correct", staff(srv.CorrectOrderItem))
+	mux.HandleFunc("POST /api/orders/{id}/items/{item_id}/delete", staff(srv.DeleteOrderItem))
+	mux.HandleFunc("POST /api/tables/{id}/bill/menu-items", staff(srv.AddBillFoodByTable))
 	mux.HandleFunc("DELETE /api/tables/{id}/bill/shop-items/{item_id}", staff(srv.RemoveBillShopItemByTable))
 	mux.HandleFunc("POST /api/tables/{id}/bill/shop-items/{item_id}/remove", staff(srv.RemoveBillShopItemByTable))
 	mux.HandleFunc("POST /api/bills/{bill_code}/shop-items/{item_id}/remove", staff(srv.RemoveBillShopItemByCode))

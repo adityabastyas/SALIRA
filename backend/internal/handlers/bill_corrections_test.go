@@ -70,6 +70,12 @@ func setupBillEditTest(t *testing.T) *billEditFixture {
 			t.Fatalf("EnsurePromoCancelHistorySchema ke-%d: %v", i+1, err)
 		}
 	}
+	// Migrasi 012 juga aman berulang (CHECK action dilebarkan).
+	for i := 0; i < 2; i++ {
+		if err := db.EnsureBillFoodDeleteSchema(conn); err != nil {
+			t.Fatalf("EnsureBillFoodDeleteSchema ke-%d: %v", i+1, err)
+		}
+	}
 	if err := db.Seed(conn); err != nil {
 		t.Fatal(err)
 	}

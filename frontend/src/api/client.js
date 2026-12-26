@@ -317,6 +317,24 @@ export function correctOrderItem(orderId, itemId, { newMenuId, qty, reason, idem
   })
 }
 
+// Hapus item menu dari tagihan belum lunas: void + audit, bukan
+// hard delete. reason wajib; anti-dobel idempotency_key.
+export function deleteOrderItem(orderId, itemId, { reason, idemKey = '' }) {
+  return staffRequest(`/api/orders/${orderId}/items/${itemId}/delete`, {
+    method: 'POST',
+    body: JSON.stringify({ reason, idempotency_key: idemKey }),
+  })
+}
+
+// Tambah banyak makanan menu restoran sekaligus ke tagihan meja:
+// masuk dapur sebagai order baru, pajak standar, audit per makanan.
+export function addBillMenuItems(tableId, { items, idemKey = '' }) {
+  return staffRequest(`/api/tables/${tableId}/bill/menu-items`, {
+    method: 'POST',
+    body: JSON.stringify({ items, idempotency_key: idemKey }),
+  })
+}
+
 // Tambah banyak barang toko sekaligus ke tagihan meja yang belum
 // lunas (dibayar sekali bersama pesanan meja, bukan transaksi toko
 // terpisah). items: [{product_id, qty}, ...]. Backend memasukkan

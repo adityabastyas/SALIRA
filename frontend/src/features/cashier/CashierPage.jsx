@@ -5,6 +5,8 @@ import { downloadRecapPdf, periodLabel, periodSlug, printRecap, recapSalesRows }
 import {
   ApiError,
   addBillShopItems,
+  addBillMenuItems,
+  deleteOrderItem,
   cancelBill,
   promoForProduct,
   clearStaffAuth,
@@ -333,6 +335,18 @@ export default function CashierPage() {
   const [cancelBillReason, setCancelBillReason] = useState('')
   const [cancelBillBusy, setCancelBillBusy] = useState(false)
   const [cancelBillError, setCancelBillError] = useState('')
+  // Hapus item menu (void + audit) dan Tambah Makanan ke tagihan.
+  const [deleteItemTarget, setDeleteItemTarget] = useState(null) // {order, item}
+  const [deleteItemReason, setDeleteItemReason] = useState('')
+  const [deleteItemNote, setDeleteItemNote] = useState('')
+  const [deleteItemBusy, setDeleteItemBusy] = useState(false)
+  const [deleteItemError, setDeleteItemError] = useState('')
+  const [billFoodOpen, setBillFoodOpen] = useState(false)
+  const [billFoodSearch, setBillFoodSearch] = useState('')
+  const [billFoodCategoryId, setBillFoodCategoryId] = useState('all')
+  const [billFoodCart, setBillFoodCart] = useState({}) // menu_id -> qty
+  const [billFoodBusy, setBillFoodBusy] = useState(false)
+  const [billFoodError, setBillFoodError] = useState('')
 
   function handleAuthError(err) {
     if (err instanceof ApiError && err.status === 401) {
@@ -715,6 +729,24 @@ export default function CashierPage() {
     }).sort((a, b) => a.name.localeCompare(b.name, 'id', { sensitivity: 'base' }) || a.id - b.id)
   }, [menu, corrCategoryId, corrSearch])
 
+  const billFoodOptions = useMemo(() => {
+    const q = billFoodSearch.trim().toLowerCase()
+    return menu.filter((item) => {
+      if (billFoodCategoryId !== 'all' && item.category_id !== Number(billFoodCategoryId)) return false
+      if (!q) return true
+      return item.name.toLowerCase().includes(q) ||
+        (item.description || '').toLowerCase().includes(q)
+    }).sort((a, b) => a.name.localeCompare(b.name, 'id', { sensitivity: 'base' }) || a.id - b.id)
+  }, [menu, billFoodCategoryId, billFoodSearch])
+  const billFoodCartLines = useMemo(
+    () => menu.filter((item) => (billFoodCart[item.id] || 0) > 0)
+      .map((item) => ({ ...item, qty: billFoodCart[item.id], subtotal: item.price * billFoodCart[item.id] }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'id', { sensitivity: 'base' }) || a.id - b.id),
+    [menu, billFoodCart],
+  )
+  const billFoodCartQty = billFoodCartLines.reduce((sum, line) => sum + line.qty, 0)
+  const billFoodCartSubtotal = billFoodCartLines.reduce((sum, line) => sum + line.subtotal, 0)
+
   const corrMenu = menu.find((item) => item.id === Number(corrMenuId)) || null
   const corrOldUnit = correction
     ? (correction.item.price_snapshot ?? correction.item.price ?? correction.item.unit_price ??
@@ -863,6 +895,104 @@ export default function CashierPage() {
       if (!handleAuthError(err)) setCorrError(err.message)
     } finally {
       setCorrBusy(false)
+    }
+  }
+
+  function openDeleteItem(order, item) {
+    setDeleteItemTarget({ order, item })
+    setDeleteItemReason('')
+    setDeleteItemNote('')
+    setDeleteItemError('')
+  }
+
+  async function confirmDeleteItem() {
+    if (!deleteItemTarget || deleteItemBusy) return
+    const reason = [deleteItemReason, deleteItemNote.trim()].filter(Boolean).join(' — ')
+    if (!reason) {
+      setDeleteItemError('Pilih alasan hapus dulu.')
+      return
+    }
+    const { order, item } = deleteItemTarget
+    const idemKind = `bill-delete-item-${order.id}-${item.id}`
+    setDeleteItemBusy(true)
+    setDeleteItemError('')
+    try {
+      const bill = await deleteOrderItem(order.id, item.id, {
+        reason,
+        idemKey: persistentIdemKey(idemKind),
+      })
+      clearIdemKey(idemKind)
+      setDeleteItemTarget(null)
+      applyBill(bill,
+        `${item.name} × ${item.qty} dihapus dari tagihan, dapur diberi tahu. ` +
+        `Total sekarang ${formatYen(bill.total)}. Isi uang dibayar lagi sesuai total baru.`)
+    } catch (err) {
+      if (!handleAuthError(err)) setDeleteItemError(err.message)
+    } finally {
+      setDeleteItemBusy(false)
+    }
+  }
+
+  function openBillFoodPicker() {
+    setBillFoodOpen(true)
+    setBillFoodSearch('')
+    setBillFoodCategoryId('all')
+    setBillFoodCart({})
+    setBillFoodError('')
+  }
+
+  function billFoodCap(item) {
+    if (item.stock === 0) return 0
+    if (item.stock < 0) return 99
+    return item.stock
+  }
+
+  function billFoodAdd(item) {
+    if (billFoodBusy) return
+    const cap = billFoodCap(item)
+    if (cap <= 0) return
+    setBillFoodCart((prev) => ({ ...prev, [item.id]: Math.min(cap, (prev[item.id] || 0) + 1) }))
+    setBillFoodError('')
+  }
+
+  function billFoodRemove(item) {
+    if (billFoodBusy) return
+    setBillFoodCart((prev) => {
+      const qty = (prev[item.id] || 0) - 1
+      const next = { ...prev }
+      if (qty <= 0) delete next[item.id]
+      else next[item.id] = qty
+      return next
+    })
+    setBillFoodError('')
+  }
+
+  async function confirmAddBillFood() {
+    if (!selectedBill || billFoodCartLines.length === 0 || billFoodBusy) return
+    const lines = billFoodCartLines
+    const items = lines.map((line) => ({ menu_id: line.id, qty: line.qty }))
+      .sort((a, b) => a.menu_id - b.menu_id)
+    const signature = items.map((item) => `${item.menu_id}:${item.qty}`).join(',')
+    const idemKind = `bill-food-add-${selectedBill.table_id}-${signature}`
+    setBillFoodBusy(true)
+    setBillFoodError('')
+    try {
+      const bill = await addBillMenuItems(selectedBill.table_id, {
+        items,
+        idemKey: persistentIdemKey(idemKind),
+      })
+      clearIdemKey(idemKind)
+      setBillFoodCart({})
+      setBillFoodOpen(false)
+      applyBill(bill,
+        `${lines.length} jenis makanan (${billFoodCartQty} pcs, ${formatYen(billFoodCartSubtotal)}) ` +
+        `masuk tagihan Meja ${bill.table_number} dan dikirim ke dapur. ` +
+        `Total sekarang ${formatYen(bill.total)}. Isi uang dibayar lagi sesuai total baru.`)
+      try { setMenu(await getMenu()) } catch { /* makanan sudah tercatat */ }
+    } catch (err) {
+      if (!handleAuthError(err)) setBillFoodError(err.message)
+    } finally {
+      setBillFoodBusy(false)
     }
   }
 
@@ -1175,6 +1305,8 @@ export default function CashierPage() {
     setBillShopOpen(false); setBillShopProductId(null); setBillShopError(''); setBillShopNotice('')
     setRemoveShopTarget(null); setRemoveShopReason(''); setRemoveShopError('')
     setCancelBillOpen(false); setCancelBillReason(''); setCancelBillError('')
+    setDeleteItemTarget(null); setDeleteItemReason(''); setDeleteItemNote(''); setDeleteItemError('')
+    setBillFoodOpen(false); setBillFoodCart({}); setBillFoodError('')
     setPayError(''); setPayConfirm(false); setUnlockConfirm(false)
     setLastPayment(null); setLastReceipt(null); setReceiptNotice('')
     // Manual
@@ -1783,13 +1915,22 @@ export default function CashierPage() {
                                 {voided ? (
                                   <span className="bill-audit-batal">Batal</span>
                                 ) : (
-                                  <button
-                                    type="button"
-                                    className="cashier-edit-bill-button"
-                                    onClick={() => openCorrection(order, item)}
-                                  >
-                                    Edit Tagihan
-                                  </button>
+                                  <span className="cashier-bill-item-actions">
+                                    <button
+                                      type="button"
+                                      className="cashier-edit-bill-button"
+                                      onClick={() => openCorrection(order, item)}
+                                    >
+                                      Edit
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="cashier-delete-item-button"
+                                      onClick={() => openDeleteItem(order, item)}
+                                    >
+                                      Hapus
+                                    </button>
+                                  </span>
                                 )}
                               </li>
                             )
@@ -1798,6 +1939,21 @@ export default function CashierPage() {
                       </li>
                     ))}
                   </ul>
+                  <div className="cashier-bill-shop">
+                    <div className="cashier-bill-shop-head">
+                      <h3>Makanan</h3>
+                      <button
+                        type="button"
+                        className="cashier-edit-bill-button cashier-edit-bill-button--add"
+                        onClick={openBillFoodPicker}
+                      >
+                        Tambah Makanan
+                      </button>
+                    </div>
+                    <p className="cashier-muted cashier-small">
+                      Makanan tambahan masuk dapur dan dibayar sekali bersama tagihan meja ini.
+                    </p>
+                  </div>
                   <div className="cashier-bill-shop">
                     <div className="cashier-bill-shop-head">
                       <h3>Barang Toko</h3>
@@ -1912,14 +2068,20 @@ export default function CashierPage() {
                       {payError}
                     </p>
                   )}
-                  <button
-                    type="button"
-                    className="cashier-pay-button"
-                    disabled={paying || !payPreview || payPreview.paid <= 0}
-                    onClick={handlePay}
-                  >
-                    {paying ? 'Menyimpan…' : `Bayar · ${formatYen(payPreview?.total || 0)}`}
-                  </button>
+                  <div className="cashier-bill-sticky-footer">
+                    <div className="cashier-bill-sticky-summary">
+                      <span>Subtotal {formatYen(selectedBill.subtotal)} · Pajak {formatYen(payPreview?.taxAmount || 0)}</span>
+                      <strong>Total {formatYen(payPreview?.total || 0)}</strong>
+                    </div>
+                    <button
+                      type="button"
+                      className="cashier-pay-button"
+                      disabled={paying || !payPreview || payPreview.paid <= 0}
+                      onClick={handlePay}
+                    >
+                      {paying ? 'Menyimpan…' : `Bayar · ${formatYen(payPreview?.total || 0)}`}
+                    </button>
+                  </div>
                   <p className="cashier-muted cashier-small">
                     Pembayaran ini melunasi semua pesanan{billShopSubtotal > 0 ? ' dan barang toko' : ''} di meja ini
                     sekaligus.{settings?.printer_enabled
@@ -2730,6 +2892,106 @@ export default function CashierPage() {
                 onClick={confirmCorrection}
               >
                 {corrBusy ? 'Menyimpan…' : `Simpan Koreksi · ${signedYen(corrNewSubtotal - corrOldSubtotal)}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+
+      {deleteItemTarget && (
+        <div className="cashier-modal-overlay" onClick={() => { if (!deleteItemBusy) setDeleteItemTarget(null) }}>
+          <div className="cashier-modal" role="dialog" aria-modal="true" aria-label="Hapus item dari tagihan" onClick={(e) => e.stopPropagation()}>
+            <div className="cashier-modal-head">
+              <h2>Hapus Item?</h2>
+              <button type="button" className="cashier-modal-close" disabled={deleteItemBusy} onClick={() => setDeleteItemTarget(null)} aria-label="Tutup">×</button>
+            </div>
+            <p>
+              <strong>{deleteItemTarget.item.name} × {deleteItemTarget.item.qty}</strong>{' '}
+              ({formatYen(deleteItemTarget.item.subtotal)}) dihapus dari tagihan.
+              Item menjadi Batal dan tetap tercatat untuk audit, dapur diberi tahu,
+              total dihitung ulang.
+            </p>
+            <div className="cashier-reason-chips" role="group" aria-label="Alasan hapus">
+              {['Salah input', 'Tamu batal', 'Stok habis', 'Sudah disajikan lain'].map((reason) => (
+                <button
+                  key={reason}
+                  type="button"
+                  className={deleteItemReason === reason ? 'cashier-category-pill cashier-category-pill--active' : 'cashier-category-pill'}
+                  aria-pressed={deleteItemReason === reason}
+                  onClick={() => { setDeleteItemReason(reason); setDeleteItemError('') }}
+                >
+                  {reason}
+                </button>
+              ))}
+            </div>
+            <label className="cashier-field">
+              <span>Catatan tambahan (boleh kosong)</span>
+              <input type="text" placeholder="Contoh: tamu ganti menu" value={deleteItemNote} maxLength={200} onChange={(e) => setDeleteItemNote(e.target.value)} />
+            </label>
+            {deleteItemError && <p className="cashier-alert cashier-alert--error" role="alert">{deleteItemError}</p>}
+            <div className="cashier-modal-foot">
+              <button type="button" className="cashier-cancel-button" disabled={deleteItemBusy} onClick={() => setDeleteItemTarget(null)}>Batal</button>
+              <button type="button" className="cashier-danger-button" disabled={deleteItemBusy || !deleteItemReason} onClick={confirmDeleteItem}>
+                {deleteItemBusy ? 'Menghapus…' : 'Hapus Item'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {billFoodOpen && selectedBill && (
+        <div className="cashier-modal-overlay cashier-modal-overlay--wide" onClick={() => { if (!billFoodBusy) setBillFoodOpen(false) }}>
+          <div className="cashier-modal cashier-modal--wide" role="dialog" aria-modal="true" aria-label="Tambah Makanan ke tagihan" onClick={(e) => e.stopPropagation()}>
+            <div className="cashier-modal-head">
+              <h2>Tambah Makanan</h2>
+              <button type="button" className="cashier-modal-close" disabled={billFoodBusy} onClick={() => setBillFoodOpen(false)} aria-label="Tutup">×</button>
+            </div>
+            <div className="cashier-modal-scroll">
+            <p className="cashier-muted">
+              Ke tagihan Meja {selectedBill.table_number} ({selectedBill.bill_code}),
+              total sekarang {formatYen(selectedBill.total)}. Ketuk banyak makanan
+              sekaligus, atur jumlahnya, lalu tekan Tambah Semua. Makanan masuk dapur.
+            </p>
+            <label className="cashier-field">
+              <span>Cari makanan</span>
+              <input type="search" placeholder="Ketik nama menu" value={billFoodSearch} onChange={(e) => setBillFoodSearch(e.target.value)} />
+            </label>
+            <div className="cashier-category-pills">
+              <button type="button" className={billFoodCategoryId === 'all' ? 'cashier-category-pill cashier-category-pill--active' : 'cashier-category-pill'} onClick={() => setBillFoodCategoryId('all')}>Semua</button>
+              {categories.map((cat) => (
+                <button key={cat.id} type="button" className={billFoodCategoryId === String(cat.id) ? 'cashier-category-pill cashier-category-pill--active' : 'cashier-category-pill'} onClick={() => setBillFoodCategoryId(String(cat.id))}>{cat.name}</button>
+              ))}
+            </div>
+            {billFoodOptions.length === 0 && <p className="cashier-muted">Menu tidak ditemukan untuk pilihan ini.</p>}
+            <div className="shop-grid bill-shop-grid">
+              {billFoodOptions.map((item) => (
+                <ProductCard
+                  key={item.id}
+                  p={item}
+                  qty={billFoodCart[item.id] || 0}
+                  maxQty={billFoodCap(item)}
+                  onAdd={() => billFoodAdd(item)}
+                  onRemove={() => billFoodRemove(item)}
+                />
+              ))}
+            </div>
+            {billFoodError && <p className="cashier-alert cashier-alert--error" role="alert">{billFoodError}</p>}
+            </div>
+            <div className="cashier-modal-foot bill-shop-modal-foot">
+              <div className="bill-shop-selection" aria-live="polite">
+                {billFoodCartLines.length === 0 ? (
+                  <span>Belum ada makanan dipilih</span>
+                ) : (
+                  <>
+                    <strong>{billFoodCartLines.length} jenis · {billFoodCartQty} pcs · {formatYen(billFoodCartSubtotal)}</strong>
+                    <span>{billFoodCartLines.map((line) => `${line.name} × ${line.qty}`).join(', ')}</span>
+                  </>
+                )}
+              </div>
+              <button type="button" className="cashier-cancel-button" disabled={billFoodBusy} onClick={() => setBillFoodOpen(false)}>Batal</button>
+              <button type="button" className="cashier-pay-button" disabled={billFoodBusy || billFoodCartLines.length === 0} onClick={confirmAddBillFood}>
+                {billFoodBusy ? 'Menambahkan…' : billFoodCartLines.length > 0 ? `Tambah Semua ke Tagihan · ${billFoodCartQty} pcs = ${formatYen(billFoodCartSubtotal)}` : 'Pilih makanan dulu'}
               </button>
             </div>
           </div>
