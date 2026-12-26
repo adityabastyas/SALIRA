@@ -117,11 +117,24 @@ export function CorrectionsList({ corrections, title = 'Riwayat koreksi tagihan'
 export function HistoryDetailView({ detail }) {
   const items = detail?.items || []
   const corrections = detail?.corrections || []
-  if (items.length === 0 && corrections.length === 0) {
+  const promoLines = detail?.promo_lines || []
+  const historyCorrections = detail?.history_corrections || []
+  const cancellation = detail?.cancellation || null
+  if (items.length === 0 && corrections.length === 0 && !cancellation) {
     return <p className="bill-audit-meta">Tidak ada rincian item untuk pembayaran ini.</p>
   }
   return (
     <div className="bill-audit">
+      {cancellation && (
+        <p className="bill-audit-cancelled">
+          Tagihan dibatalkan oleh {cancellation.actor_name || cancellation.actor_username || 'staf'}
+          {cancellation.created_at ? ` · ${new Date(cancellation.created_at).toLocaleString('id-ID')}` : ''}
+          {cancellation.reason ? ` · alasan: ${cancellation.reason}` : ''}
+        </p>
+      )}
+      {detail?.corrected && (
+        <p className="bill-audit-corrected">History ini pernah dikoreksi Admin. Data lama tersimpan di riwayat koreksi di bawah.</p>
+      )}
       {items.length > 0 && (
         <ul className="bill-audit-list">
           {items.map((item, index) => {
@@ -143,7 +156,37 @@ export function HistoryDetailView({ detail }) {
           })}
         </ul>
       )}
+      {promoLines.length > 0 && (
+        <ul className="bill-audit-list">
+          {promoLines.map((line, index) => (
+            <li key={index} className="bill-audit-row bill-audit-row--promo">
+              <span>Promo {line.name} ({line.bundles} paket × {line.promo_qty} = {formatYen(line.promo_price)})</span>
+              <strong>-{formatYen(line.discount)}</strong>
+            </li>
+          ))}
+        </ul>
+      )}
       <CorrectionsList corrections={corrections} />
+      {historyCorrections.length > 0 && (
+        <div className="bill-audit">
+          <h3 className="bill-audit-title">Riwayat koreksi History</h3>
+          <ul className="bill-audit-list">
+            {historyCorrections.map((c) => (
+              <li key={c.id} className="bill-audit-row">
+                <span>
+                  {c.actor_name || c.actor_username || 'Admin'} mengoreksi
+                  {' '}{formatYen(c.before_total)} → {formatYen(c.after_total)}
+                  {' '}(selisih {signedYen(c.delta_total)})
+                </span>
+                <span className="bill-audit-meta">
+                  {c.created_at ? new Date(c.created_at).toLocaleString('id-ID') : ''}
+                  {c.reason ? ` · alasan: ${c.reason}` : ''}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   )
 }

@@ -125,15 +125,20 @@ export function periodSlug(filter = {}) {
 // tagihan; paidTotal/changeTotal hanya untuk kolom rincian/total
 // tabel, bukan pemasukan.
 export function buildRecap(rows = []) {
+  // Audit pembatalan bukan penjualan: tidak dihitung jumlah/total.
+  const salesRows = rows.filter((row) => row.source !== 'batal')
   const recap = {
-    count: rows.length,
+    count: salesRows.length,
+    cancelledCount: rows.length - salesRows.length,
+    promoTotal: 0,
     subtotalTotal: 0,
     taxTotal: 0,
     salesTotal: 0,
     paidTotal: 0,
     changeTotal: 0,
   }
-  for (const row of rows) {
+  for (const row of salesRows) {
+    recap.promoTotal += Number(row.promo_discount || 0)
     recap.subtotalTotal += Number(row.subtotal || 0)
     recap.taxTotal += Number(row.tax_amount || 0)
     recap.salesTotal += Number(row.total || 0)
@@ -216,8 +221,8 @@ export function printRecap({ rows = [], period = '', printedBy = '-', truncated 
     .map(
       (row) => `<tr>
         <td>${escapeHtml(formatDateTime(row.created_at))}</td>
-        <td class="c">${escapeHtml(row.source === 'toko' ? 'Toko' : row.table_number)}</td>
-        <td>${escapeHtml(row.bill_code)}</td>
+        <td class="c">${escapeHtml(row.source === 'toko' ? 'Toko' : row.source === 'tabehodai' ? 'Tabehodai' : row.source === 'batal' ? `Batal ${row.table_number}` : row.table_number)}</td>
+        <td>${escapeHtml(row.bill_code)}${row.corrected ? ' (Terkoreksi)' : ''}${row.source === 'batal' ? ' (Dibatalkan)' : ''}${row.promo_discount ? `<br>Promo -${formatYen(row.promo_discount)}` : ''}</td>
         <td>${escapeHtml(row.cashier || '-')}</td>
         <td class="r">${formatYen(row.subtotal)}</td>
         <td class="r">${formatYen(row.tax_amount)}</td>
@@ -257,6 +262,8 @@ export function printRecap({ rows = [], period = '', printedBy = '-', truncated 
   ${truncated ? `<p class="warning">${escapeHtml(TRUNCATED_WARNING)}</p>` : ''}
   <table class="summary">
     <tr><td>Jumlah tagihan</td><td><strong>${recap.count}</strong></td></tr>
+    ${recap.cancelledCount ? `<tr><td>Tagihan dibatalkan</td><td>${recap.cancelledCount} (tidak dihitung penjualan)</td></tr>` : ''}
+    ${recap.promoTotal ? `<tr><td>Promo paket</td><td>-${formatYen(recap.promoTotal)}</td></tr>` : ''}
     <tr><td>Subtotal</td><td>${formatYen(recap.subtotalTotal)}</td></tr>
     <tr><td>Pajak konsumsi</td><td>${formatYen(recap.taxTotal)}</td></tr>
     <tr><td>Total penjualan</td><td><strong>${formatYen(recap.salesTotal)}</strong></td></tr>
@@ -401,8 +408,8 @@ export function buildRecapPdfBytes({
   function rowCells(row) {
     return [
       formatDateTime(row.created_at),
-      row.source === 'toko' ? 'Toko' : String(row.table_number ?? '-'),
-      truncateText(row.bill_code, 14),
+      row.source === 'toko' ? 'Toko' : row.source === 'tabehodai' ? 'Hodai' : row.source === 'batal' ? `Batal ${row.table_number}` : String(row.table_number ?? '-'),
+      truncateText(`${row.bill_code}${row.corrected ? '*' : ''}${row.source === 'batal' ? ' BATAL' : ''}`, 14),
       truncateText(row.cashier || '-', 13),
       formatYen(row.subtotal),
       formatYen(row.tax_amount),
@@ -440,6 +447,8 @@ export function buildRecapPdfBytes({
   text(margin, 740, 'F2', 11, 'Ringkasan')
   const summaryLines = [
     ['Jumlah tagihan', String(recap.count), 'F1'],
+    ...(recap.cancelledCount ? [['Dibatalkan', `${recap.cancelledCount} (bukan penjualan)`, 'F1']] : []),
+    ...(recap.promoTotal ? [['Promo paket', `-${formatYen(recap.promoTotal)}`, 'F1']] : []),
     ['Subtotal', formatYen(recap.subtotalTotal), 'F1'],
     ['Pajak konsumsi', formatYen(recap.taxTotal), 'F1'],
     ['Total penjualan', formatYen(recap.salesTotal), 'F2'],
@@ -449,7 +458,7 @@ export function buildRecapPdfBytes({
     text(margin, y, 'F1', 10, label)
     text(margin + 150, y, font, 10, value)
   })
-  let headerY = 656
+  let headerY = 656 - Math.max(0, summaryLines.length - 4) * 14
   if (truncated) {
     // Peringatan dipotong dua baris tetap supaya tidak meluber.
     text(margin, 662, 'F2', 9, 'Peringatan: rekap ini terpotong pada 500 pembayaran terbaru untuk filter ini.')

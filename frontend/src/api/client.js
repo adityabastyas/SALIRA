@@ -138,6 +138,24 @@ export function formatYen(amount) {
   return '¥' + Number(amount || 0).toLocaleString('id-ID')
 }
 
+// Promo paket produk toko, rumus sama persis backend (promo.go):
+// tiap paket penuh harga paket, sisa harga satuan. Produk yang sama
+// saja; pemanggil menghitung per produk, tidak mencampur produk lain.
+export function calcPromo(qty, unitPrice, promoEnabled, promoQty, promoPrice) {
+  const gross = qty * unitPrice
+  if (!promoEnabled || promoQty < 2 || promoPrice <= 0 || promoPrice >= unitPrice * promoQty || qty < promoQty) {
+    return { bundles: 0, discount: 0, gross, subtotal: gross }
+  }
+  const bundles = Math.floor(qty / promoQty)
+  const subtotal = bundles * promoPrice + (qty - bundles * promoQty) * unitPrice
+  return { bundles, discount: gross - subtotal, gross, subtotal }
+}
+
+export function promoForProduct(product, qty) {
+  return calcPromo(qty, product?.price || 0, Boolean(product?.promo_enabled),
+    product?.promo_qty || 0, product?.promo_price || 0)
+}
+
 // --- Auth & endpoint staf (dapur, kasir, admin) ---
 
 const STAFF_AUTH_KEY = 'salira:staff:auth'
@@ -329,6 +347,18 @@ export function removeBillShopItem(tableId, shopItemId, { reason, idemKey = '' }
   return staffRequest(`/api/tables/${tableId}/bill/shop-items/${shopItemId}`, {
     method: 'DELETE',
     body: JSON.stringify({ reason, idempotency_key: idemKey }),
+  })
+}
+
+// Batalkan seluruh tagihan meja yang belum lunas. reason wajib;
+// backend menolak tagihan lunas dan mencatat audit + memberi tahu
+// dapur lewat SSE. idempotency_key mencegah batal dobel.
+export function cancelBill(tableId, { reason, idemKey = '', expectedTotal = null }) {
+  const body = { reason, idempotency_key: idemKey }
+  if (expectedTotal != null) body.expected_total = expectedTotal
+  return staffRequest(`/api/tables/${tableId}/bill/cancel`, {
+    method: 'POST',
+    body: JSON.stringify(body),
   })
 }
 
@@ -613,4 +643,13 @@ export function setMaintenanceMode(on) {
 
 export function getHistoryDetail(paymentId) {
   return staffRequest(`/api/history/${paymentId}/detail`)
+}
+
+// Koreksi tercatat History, khusus Admin di backend. Data lama tetap
+// tersimpan sebagai snapshot sebelum; reason wajib.
+export function correctHistory(paymentId, payload) {
+  return staffRequest(`/api/history/${paymentId}/correct`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
 }

@@ -27,13 +27,19 @@ func tabehodaiPriceSetting(s *Server) int {
 }
 
 type TabehodaiItem struct {
-	ProductID   int64  `json:"product_id"`
-	Name        string `json:"name"`
-	Price       int    `json:"price"`
-	Qty         int    `json:"qty"`
-	Subtotal    int    `json:"subtotal"`
-	TaxRateType string `json:"tax_rate_type"`
-	TaxPercent  int    `json:"tax_percent"`
+	ProductID     int64  `json:"product_id"`
+	Name          string `json:"name"`
+	Price         int    `json:"price"`
+	Qty           int    `json:"qty"`
+	Subtotal      int    `json:"subtotal"`
+	GrossSubtotal int    `json:"gross_subtotal"`
+	PromoEnabled  bool   `json:"promo_enabled"`
+	PromoQty      int    `json:"promo_qty"`
+	PromoPrice    int    `json:"promo_price"`
+	PromoBundles  int    `json:"promo_bundles"`
+	PromoDiscount int    `json:"promo_discount"`
+	TaxRateType   string `json:"tax_rate_type"`
+	TaxPercent    int    `json:"tax_percent"`
 }
 
 type TabehodaiSale struct {
@@ -43,6 +49,7 @@ type TabehodaiSale struct {
 	PricePerPerson int             `json:"price_per_person"`
 	Items          []TabehodaiItem `json:"items"`
 	ExtrasSubtotal int             `json:"extras_subtotal"`
+	PromoDiscount  int             `json:"promo_discount"`
 	TaxAmount      int             `json:"tax_amount"`
 	TaxPercent     int             `json:"tax_percent"`
 	TaxIncluded    bool            `json:"tax_included"`
@@ -87,8 +94,8 @@ func (s *Server) existingTabehodai(idemKey, hash string) (TabehodaiSale, bool, b
 	var ex TabehodaiSale
 	var breakdownRaw, storedHash string
 	var included, enabled int
-	err := s.DB.QueryRow(`SELECT id, code, people, price_per_person, subtotal, extras_subtotal, tax_amount, tax_percent, tax_enabled, tax_included, tax_breakdown_json, total, amount_paid, change_amount, started_at, ends_at, created_at, idempotency_hash FROM tabehodai_sales WHERE idempotency_key = ?`, idemKey).
-		Scan(&ex.ID, &ex.Code, &ex.People, &ex.PricePerPerson, &ex.Subtotal, &ex.ExtrasSubtotal, &ex.TaxAmount, &ex.TaxPercent, &enabled, &included, &breakdownRaw, &ex.Total, &ex.AmountPaid, &ex.Change, &ex.StartedAt, &ex.EndsAt, &ex.CreatedAt, &storedHash)
+	err := s.DB.QueryRow(`SELECT id, code, people, price_per_person, subtotal, extras_subtotal, promo_discount, tax_amount, tax_percent, tax_enabled, tax_included, tax_breakdown_json, total, amount_paid, change_amount, started_at, ends_at, created_at, idempotency_hash FROM tabehodai_sales WHERE idempotency_key = ?`, idemKey).
+		Scan(&ex.ID, &ex.Code, &ex.People, &ex.PricePerPerson, &ex.Subtotal, &ex.ExtrasSubtotal, &ex.PromoDiscount, &ex.TaxAmount, &ex.TaxPercent, &enabled, &included, &breakdownRaw, &ex.Total, &ex.AmountPaid, &ex.Change, &ex.StartedAt, &ex.EndsAt, &ex.CreatedAt, &storedHash)
 	if err != nil {
 		return ex, false, false
 	}
@@ -99,14 +106,22 @@ func (s *Server) existingTabehodai(idemKey, hash string) (TabehodaiSale, bool, b
 	ex.TaxIncluded = included == 1
 	ex.TaxBreakdown = parseBreakdown(breakdownRaw)
 	ex.Items = []TabehodaiItem{}
-	rows, _ := s.DB.Query("SELECT product_id, name, price, qty, subtotal, tax_rate_type, tax_percent_snapshot FROM tabehodai_items WHERE sale_id = ? ORDER BY id", ex.ID)
+	rows, _ := s.DB.Query("SELECT product_id, name, price, qty, subtotal, gross_subtotal, promo_enabled_snapshot, promo_qty_snapshot, promo_price_snapshot, promo_discount, tax_rate_type, tax_percent_snapshot FROM tabehodai_items WHERE sale_id = ? ORDER BY id", ex.ID)
 	if rows != nil {
 		for rows.Next() {
 			var it TabehodaiItem
 			var pid *int64
-			if rows.Scan(&pid, &it.Name, &it.Price, &it.Qty, &it.Subtotal, &it.TaxRateType, &it.TaxPercent) == nil {
+			var promoEnabled int
+			if rows.Scan(&pid, &it.Name, &it.Price, &it.Qty, &it.Subtotal, &it.GrossSubtotal, &promoEnabled, &it.PromoQty, &it.PromoPrice, &it.PromoDiscount, &it.TaxRateType, &it.TaxPercent) == nil {
 				if pid != nil {
 					it.ProductID = *pid
+				}
+				it.PromoEnabled = promoEnabled == 1
+				if it.GrossSubtotal == 0 {
+					it.GrossSubtotal = it.Subtotal + it.PromoDiscount
+				}
+				if it.PromoEnabled && it.PromoQty >= 2 {
+					it.PromoBundles = it.Qty / it.PromoQty
 				}
 				ex.Items = append(ex.Items, it)
 			}
@@ -187,12 +202,13 @@ func (s *Server) CreateTabehodai(w http.ResponseWriter, r *http.Request) {
 
 	items := []TabehodaiItem{}
 	extras := 0
+	promoDiscount := 0
 	for _, pid := range order {
 		qty := qtyByID[pid]
 		var name, rateType string
-		var p, stock, active int
-		err := tx.QueryRow("SELECT name, price, stock, is_active, tax_rate_type FROM shop_products WHERE id = ?", pid).
-			Scan(&name, &p, &stock, &active, &rateType)
+		var p, stock, active, promoEnabledInt, promoQty, promoPrice int
+		err := tx.QueryRow("SELECT name, price, stock, is_active, tax_rate_type, promo_enabled, promo_qty, promo_price FROM shop_products WHERE id = ?", pid).
+			Scan(&name, &p, &stock, &active, &rateType, &promoEnabledInt, &promoQty, &promoPrice)
 		if err == sql.ErrNoRows || active != 1 {
 			writeError(w, http.StatusBadRequest, "produk toko tidak ditemukan")
 			return
@@ -212,8 +228,12 @@ func (s *Server) CreateTabehodai(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		items = append(items, TabehodaiItem{ProductID: pid, Name: name, Price: p, Qty: qty, Subtotal: p * qty, TaxRateType: rateType, TaxPercent: cfg.percentFor(rateType)})
-		extras += p * qty
+		bundles, discount, gross, effective := calcPromo(qty, p, promoEnabledInt == 1, promoQty, promoPrice)
+		items = append(items, TabehodaiItem{ProductID: pid, Name: name, Price: p, Qty: qty, Subtotal: effective, GrossSubtotal: gross,
+			PromoEnabled: promoEnabledInt == 1, PromoQty: promoQty, PromoPrice: promoPrice, PromoBundles: bundles, PromoDiscount: discount,
+			TaxRateType: rateType, TaxPercent: cfg.percentFor(rateType)})
+		extras += effective
+		promoDiscount += discount
 	}
 	// Tabehodai sendiri TANPA pajak dua mode (keputusan lama).
 	base := body.People * price
@@ -238,11 +258,11 @@ func (s *Server) CreateTabehodai(w http.ResponseWriter, r *http.Request) {
 	_ = tx.QueryRow("SELECT COALESCE(MAX(id), 0) FROM tabehodai_sales").Scan(&maxID)
 	code := fmt.Sprintf("SLR-H-%03d", maxID+1)
 	res, err := tx.Exec(
-		`INSERT INTO tabehodai_sales(code, people, price_per_person, total, amount_paid, change_amount, cashier_id, started_at, ends_at, created_at, idempotency_key, subtotal, extras_subtotal, tax_amount, tax_percent, tax_enabled, tax_included, tax_breakdown_json, idempotency_hash)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO tabehodai_sales(code, people, price_per_person, total, amount_paid, change_amount, cashier_id, started_at, ends_at, created_at, idempotency_key, subtotal, extras_subtotal, promo_discount, tax_amount, tax_percent, tax_enabled, tax_included, tax_breakdown_json, idempotency_hash)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		code, body.People, price, total, body.AmountPaid, body.AmountPaid-total,
 		currentUser(r).ID, started, ends, nowStr(), nullStr(body.IdemKey),
-		subtotal, extras, taxAmount, taxPercent, boolInt(cfg.Enabled), boolInt(taxIncluded), breakdownJSON(groups), hash)
+		subtotal, extras, promoDiscount, taxAmount, taxPercent, boolInt(cfg.Enabled), boolInt(taxIncluded), breakdownJSON(groups), hash)
 	if err != nil {
 		_ = tx.Rollback()
 		if isUniqueErr(err) {
@@ -259,8 +279,8 @@ func (s *Server) CreateTabehodai(w http.ResponseWriter, r *http.Request) {
 	}
 	id, _ := res.LastInsertId()
 	for _, it := range items {
-		if _, err := tx.Exec(`INSERT INTO tabehodai_items(sale_id, product_id, name, price, qty, subtotal, tax_rate_type, tax_percent_snapshot) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, it.ProductID, it.Name, it.Price, it.Qty, it.Subtotal, it.TaxRateType, it.TaxPercent); err != nil {
+		if _, err := tx.Exec(`INSERT INTO tabehodai_items(sale_id, product_id, name, price, qty, subtotal, gross_subtotal, promo_enabled_snapshot, promo_qty_snapshot, promo_price_snapshot, promo_discount, tax_rate_type, tax_percent_snapshot) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, it.ProductID, it.Name, it.Price, it.Qty, it.Subtotal, it.GrossSubtotal, boolInt(it.PromoEnabled), it.PromoQty, it.PromoPrice, it.PromoDiscount, it.TaxRateType, it.TaxPercent); err != nil {
 			writeError(w, http.StatusInternalServerError, "gagal menyimpan item tabehodai")
 			return
 		}
@@ -276,7 +296,7 @@ func (s *Server) CreateTabehodai(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sale := TabehodaiSale{ID: id, Code: code, People: body.People, PricePerPerson: price,
-		Items: items, ExtrasSubtotal: extras, Subtotal: subtotal, TaxAmount: taxAmount, TaxPercent: taxPercent, TaxIncluded: taxIncluded, TaxEnabled: cfg.Enabled, TaxBreakdown: groups,
+		Items: items, ExtrasSubtotal: extras, PromoDiscount: promoDiscount, Subtotal: subtotal, TaxAmount: taxAmount, TaxPercent: taxPercent, TaxIncluded: taxIncluded, TaxEnabled: cfg.Enabled, TaxBreakdown: groups,
 		Total: total, AmountPaid: body.AmountPaid, Change: body.AmountPaid - total,
 		StartedAt: started, EndsAt: ends, CreatedAt: nowStr()}
 	s.Broker.Publish("tabehodai_created", sale)

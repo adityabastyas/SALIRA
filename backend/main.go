@@ -55,6 +55,9 @@ var _ = duaTarifPajakSQL
 //go:embed migrations/010_edit_tagihan.sql
 var editTagihanSQL string
 
+//go:embed migrations/011_promo_batal_edit_history.sql
+var promoBatalEditHistorySQL string
+
 func main() {
 	loadEnvFile(".env") // file .env opsional; kalau tidak ada, pakai environment biasa
 
@@ -138,6 +141,11 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err := db.EnsurePromoCancelHistorySchema(conn, promoBatalEditHistorySQL); err != nil {
+		logger.Error("gagal migrasi promo/batal/edit history", "error", err)
+		os.Exit(1)
+	}
+
 	srv := &handlers.Server{
 		DB:        conn,
 		Broker:    sse.NewBroker(),
@@ -216,6 +224,9 @@ func registerRoutes(mux *http.ServeMux, srv *handlers.Server) {
 	mux.HandleFunc("POST /api/bills/{bill_code}/shop-items/{item_id}/remove", staff(srv.RemoveBillShopItemByCode))
 	mux.HandleFunc("GET /api/history", staff(srv.History))
 	mux.HandleFunc("GET /api/history/{id}/detail", staff(srv.HistoryDetail))
+	mux.HandleFunc("POST /api/tables/{id}/bill/cancel", staff(srv.CancelBillByTable))
+	mux.HandleFunc("POST /api/bills/{bill_code}/cancel", staff(srv.CancelBillByCode))
+	mux.HandleFunc("POST /api/history/{id}/correct", adminOnly(srv.CorrectHistory))
 	mux.HandleFunc("DELETE /api/history/{id}", adminOnly(srv.DeleteHistoryItem))
 	mux.HandleFunc("DELETE /api/history", adminOnly(srv.DeleteHistoryRange))
 	mux.HandleFunc("POST /api/uploads", adminOnly(srv.UploadPhoto))

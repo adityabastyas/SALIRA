@@ -15,6 +15,11 @@ import {
   createTable,
   createUser,
   deleteHistoryItem,
+  cancelBill,
+  correctHistory,
+  getBills,
+  persistentIdemKey,
+  clearIdemKey,
   getHistoryDetail,
   deleteHistoryRange,
   deleteMenu,
@@ -99,7 +104,7 @@ export default function AdminPage() {
   // Supermarket kecil: katalog terpisah dari menu restoran.
   const [shopProducts, setShopProducts] = useState([])
   const [shopCategories, setShopCategories] = useState([])
-  const [shopForm, setShopForm] = useState({ id: null, category_id: '', name: '', price: '', stock: '-1', image_url: '', is_active: true, tax_rate_type: 'reduced' })
+  const [shopForm, setShopForm] = useState({ id: null, category_id: '', name: '', price: '', stock: '-1', image_url: '', is_active: true, tax_rate_type: 'reduced', promo_enabled: false, promo_qty: '3', promo_price: '' })
   const [newShopCategory, setNewShopCategory] = useState('')
   const [categoryPopup, setCategoryPopup] = useState(null) // 'menu' | 'toko' | null
   const [newCategoryName, setNewCategoryName] = useState('')
@@ -171,6 +176,15 @@ export default function AdminPage() {
   const [historyTo, setHistoryTo] = useState('')
   const [historyTable, setHistoryTable] = useState('')
   const [rekapLoading, setRekapLoading] = useState(null)
+  const [adminBills, setAdminBills] = useState([])
+  const [adminBillsLoading, setAdminBillsLoading] = useState(false)
+  const [cancelTarget, setCancelTarget] = useState(null)
+  const [cancelReason, setCancelReason] = useState('')
+  const [cancelBusy, setCancelBusy] = useState(false)
+  const [cancelError, setCancelError] = useState('')
+  const [historyCorrection, setHistoryCorrection] = useState(null)
+  const [correctionBusy, setCorrectionBusy] = useState(false)
+  const [correctionError, setCorrectionError] = useState('')
 
   const [settingsForm, setSettingsForm] = useState({
     routing_mode: 'keduanya',
@@ -326,7 +340,7 @@ export default function AdminPage() {
     setTableNumber(''); setTableName(''); setEditingTableId(null); setEditingTableName('')
     setMenuSearch(''); setMenuCategory('all'); setMenuForm(null); setMenuFormError('')
     setMenuPhotoFile(null); setMenuPhotoPreview(''); setMenuPhotoRemoved(false)
-    setShopForm({ id: null, category_id: '', name: '', price: '', stock: '-1', image_url: '', is_active: true, tax_rate_type: 'reduced' })
+    setShopForm({ id: null, category_id: '', name: '', price: '', stock: '-1', image_url: '', is_active: true, tax_rate_type: 'reduced', promo_enabled: false, promo_qty: '3', promo_price: '' })
     setNewShopCategory(''); setCategoryPopup(null); setNewCategoryName('')
     setShopPopup(''); setShopPhotoKey((k) => k + 1)
     setShopSearch(''); setShopFilterCategory('all'); setShopFilterStatus('aktif'); setShopFilterStock('all')
@@ -335,6 +349,8 @@ export default function AdminPage() {
     setHistory([]); setHistoryError(''); setHistoryOpen({})
     setHistoryMode('semua'); setHistoryDay(''); setHistoryMonth(''); setHistoryYear('')
     setHistoryFrom(''); setHistoryTo(''); setHistoryTable('')
+    setAdminBills([]); setCancelTarget(null); setCancelReason(''); setCancelError('')
+    setHistoryCorrection(null); setCorrectionError('')
     // Draft pengaturan yang belum disimpan tidak diwariskan ke admin
     // berikutnya; login berikutnya memuat nilai sah dari server.
     setSettings(null)
@@ -425,9 +441,15 @@ export default function AdminPage() {
         image_url: shopForm.image_url.trim(),
         is_active: shopForm.is_active,
         tax_rate_type: shopForm.tax_rate_type || 'reduced',
+        promo_enabled: Boolean(shopForm.promo_enabled),
+        promo_qty: Number(shopForm.promo_qty || 0),
+        promo_price: Number(shopForm.promo_price || 0),
       }
       if (!payload.category_id || !payload.name || !(payload.price >= 0)) {
         setActionError('Kategori, nama, dan harga produk toko wajib benar.'); return
+      }
+      if (payload.promo_enabled && (payload.promo_qty < 2 || payload.promo_price <= 0 || payload.promo_price >= payload.price * payload.promo_qty)) {
+        setActionError('Promo paket harus lebih murah daripada harga satuan dikali jumlah paket.'); return
       }
     if (!confirmed) {
       setConfirmDialog({ title: shopForm.id ? 'Simpan perubahan produk?' : 'Tambah produk toko?', message: `Produk "${payload.name}" disimpan${payload.is_active ? ' dan tampil di kasir' : ' sebagai nonaktif (tersembunyi dari tampilan)'}.`, confirmLabel: shopForm.id ? 'Ya, simpan' : 'Ya, tambah', run: () => handleSaveShopProduct(null, true) })
@@ -438,7 +460,7 @@ export default function AdminPage() {
       setNotice('Produk toko disimpan.'); setShopPopup('Produk toko disimpan.')
       if (shopPhotoInputRef.current) shopPhotoInputRef.current.value = ''
       setShopPhotoKey((k) => k + 1)
-      setShopForm({ id: null, category_id: shopForm.category_id, name: '', price: '', stock: '-1', image_url: '', is_active: true, tax_rate_type: 'reduced' })
+      setShopForm({ id: null, category_id: shopForm.category_id, name: '', price: '', stock: '-1', image_url: '', is_active: true, tax_rate_type: 'reduced', promo_enabled: false, promo_qty: '3', promo_price: '' })
       await loadShop()
     } catch (err) { showError(err) } finally { setShopBusy(false) }
   }
@@ -475,6 +497,7 @@ export default function AdminPage() {
   useEffect(() => {
     if (auth && auth.user?.role === 'admin' && tab === 'history') loadAdminHistory()
     if (auth && auth.user?.role === 'admin' && tab === 'toko') loadShop()
+    if (auth && auth.user?.role === 'admin' && tab === 'tagihan') loadAdminBills()
   }, [auth, tab, loadAdminHistory])
 
   // Cetak / unduh rekap dari filter form APA ADANYA saat tombol
@@ -528,6 +551,91 @@ export default function AdminPage() {
     }
   }
 
+  async function loadAdminBills() {
+    setAdminBillsLoading(true)
+    try { setAdminBills(await getBills()) } catch (err) { showError(err) } finally { setAdminBillsLoading(false) }
+  }
+
+  async function confirmCancelAdminBill() {
+    if (!cancelTarget || cancelBusy) return
+    if (!cancelReason.trim()) { setCancelError('Alasan batal wajib diisi.'); return }
+    const bill = cancelTarget
+    const idemKind = `bill-cancel-${bill.table_id}-${bill.bill_code}`
+    setCancelBusy(true); setCancelError('')
+    try {
+      const result = await cancelBill(bill.table_id, {
+        reason: cancelReason.trim(),
+        idemKey: persistentIdemKey(idemKind),
+        expectedTotal: bill.total,
+      })
+      clearIdemKey(idemKind)
+      setCancelTarget(null); setCancelReason('')
+      setNotice(`Tagihan ${result.bill_code} Meja ${result.table_number} dibatalkan. Dapur diberi tahu dan meja terbuka.`)
+      await loadAdminBills()
+    } catch (err) {
+      if (!handleAuthError(err)) setCancelError(err.message)
+    } finally { setCancelBusy(false) }
+  }
+
+  async function openHistoryCorrection(row) {
+    setCorrectionError('')
+    try {
+      const detail = await getHistoryDetail(row.payment_id)
+      const items = (detail.items || [])
+        .filter((item) => item.line_status !== 'voided' && item.status !== 'batal')
+        .map((item) => ({ ...item, qtyText: String(item.qty), priceText: String(item.price_snapshot ?? item.price ?? item.unit_price ?? 0) }))
+      const date = new Date(row.created_at)
+      const pad = (n) => String(n).padStart(2, '0')
+      setHistoryCorrection({
+        row,
+        detail,
+        items,
+        date: `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
+        amountPaid: String(row.amount_paid || 0),
+        reason: '',
+      })
+    } catch (err) { showError(err) }
+  }
+
+  async function confirmHistoryCorrection() {
+    if (!historyCorrection || correctionBusy) return
+    if (!historyCorrection.reason.trim()) { setCorrectionError('Alasan koreksi wajib diisi.'); return }
+    const { row } = historyCorrection
+    const idemKind = `history-correct-${row.payment_id}`
+    setCorrectionBusy(true); setCorrectionError('')
+    try {
+      const result = await correctHistory(row.payment_id, {
+        reason: historyCorrection.reason.trim(),
+        idempotency_key: persistentIdemKey(idemKind),
+        date: historyCorrection.date,
+        amount_paid: Number(historyCorrection.amountPaid || 0),
+        items: historyCorrection.items.map((item) => ({
+          id: item.id,
+          source: item.source || '',
+          order_id: item.order_id || 0,
+          menu_id: item.menu_id || 0,
+          product_id: item.product_id || 0,
+          name: item.name,
+          qty: Number(item.qtyText || 0),
+          price: Number(item.priceText || 0),
+          note: item.note || '',
+          tax_rate_type: item.tax_rate_type || 'standard',
+          tax_percent: item.tax_percent || 0,
+          promo_enabled: Boolean(item.promo_enabled),
+          promo_qty: item.promo_qty || 0,
+          promo_price: item.promo_price || 0,
+        })),
+      })
+      clearIdemKey(idemKind)
+      setHistoryCorrection(null)
+      setHistoryOpen((prev) => ({ ...prev, [row.payment_id]: null }))
+      await loadAdminHistory()
+      setNotice(`History ${row.bill_code} terkoreksi: ${formatYen(result.before_total)} menjadi ${formatYen(result.total)}. Data lama tersimpan di riwayat koreksi.`)
+    } catch (err) {
+      if (!handleAuthError(err)) setCorrectionError(err.message)
+    } finally { setCorrectionBusy(false) }
+  }
+
   async function handleDeleteHistoryItem(row) {
     setConfirmDialog({
       title: `Hapus riwayat ${row.bill_code}?`,
@@ -549,8 +657,9 @@ export default function AdminPage() {
   }
 
   async function handleDeleteHistoryRange() {
-    const total = history.reduce((sum, row) => sum + row.total, 0)
-    const scopeLabel = `${history.length} riwayat yang sedang tampil dan dikonfirmasi ini`
+    const deletable = history.filter((row) => row.source !== 'batal')
+    const total = deletable.reduce((sum, row) => sum + row.total, 0)
+    const scopeLabel = `${deletable.length} riwayat pembayaran yang sedang tampil dan dikonfirmasi ini (audit pembatalan tetap tersimpan)`
     setConfirmDialog({
       title: 'Hapus riwayat hasil filter?',
       message: `${scopeLabel} (total ${formatYen(total)}) akan dihapus permanen dan tidak bisa dikembalikan.\nPesanan-pesanan tetap tersimpan sebagai lunas; yang hilang hanya catatan pembayarannya.`,
@@ -560,7 +669,7 @@ export default function AdminPage() {
         setActionError('')
         setNotice('')
         try {
-          const result = await deleteHistoryRange(history.map((row) => row.payment_id))
+          const result = await deleteHistoryRange(deletable.map((row) => row.payment_id))
           await loadAdminHistory()
           setNotice(`${result.deleted || 0} riwayat dihapus.`)
         } catch (err) {
@@ -1336,6 +1445,9 @@ export default function AdminPage() {
           <button type="button" className={`admin-tab${tab === 'toko' ? ' admin-tab--active' : ''}`} onClick={() => setTab('toko')}>
             Produk Toko
           </button>
+          <button type="button" className={`admin-tab${tab === 'tagihan' ? ' admin-tab--active' : ''}`} onClick={() => setTab('tagihan')}>
+            Tagihan
+          </button>
           <button type="button" className={`admin-tab${tab === 'history' ? ' admin-tab--active' : ''}`} onClick={() => setTab('history')}>
             Riwayat
           </button>
@@ -2059,6 +2171,21 @@ export default function AdminPage() {
               </label>
               {shopForm.image_url && (<div><img src={shopForm.image_url} alt="Foto produk" style={{ width: 120, height: 90, objectFit: 'cover', borderRadius: 12 }} /><p className="admin-muted admin-small">Foto terpasang. Simpan untuk memakai foto ini.</p></div>)}
               <label className="admin-check">
+                <input type="checkbox" checked={Boolean(shopForm.promo_enabled)} onChange={(e) => setShopForm({ ...shopForm, promo_enabled: e.target.checked })} />
+                Promo paket otomatis (produk yang sama saja)
+              </label>
+              {shopForm.promo_enabled && (
+                <div className="admin-promo-fields">
+                  <label className="admin-field"><span>Jumlah per paket</span>
+                    <input type="number" min="2" max="99" inputMode="numeric" value={shopForm.promo_qty} onChange={(e) => setShopForm({ ...shopForm, promo_qty: e.target.value })} />
+                  </label>
+                  <label className="admin-field"><span>Harga paket (yen)</span>
+                    <input type="number" min="1" inputMode="numeric" value={shopForm.promo_price} onChange={(e) => setShopForm({ ...shopForm, promo_price: e.target.value })} placeholder="Contoh: 1000" />
+                  </label>
+                  <p className="admin-muted admin-small">Contoh: satuan ¥350, paket 3 = ¥1.000. Beli 4 = ¥1.350, beli 6 = ¥2.000.</p>
+                </div>
+              )}
+              <label className="admin-check">
                 <input type="checkbox" checked={shopForm.is_active} onChange={(e) => setShopForm({ ...shopForm, is_active: e.target.checked })} />
                 Produk aktif (tampil di kasir)
               </label>
@@ -2066,7 +2193,7 @@ export default function AdminPage() {
                 {shopBusy ? 'Menyimpan…' : shopForm.id ? 'Simpan Perubahan Produk' : 'Tambah Produk Toko'}
               </button>
               {shopForm.id && (
-                <button type="button" onClick={() => { setShopForm({ id: null, category_id: shopForm.category_id, name: '', price: '', stock: '-1', image_url: '', is_active: true, tax_rate_type: 'reduced' }); setShopPhotoKey((k) => k + 1) }}>
+                <button type="button" onClick={() => { setShopForm({ id: null, category_id: shopForm.category_id, name: '', price: '', stock: '-1', image_url: '', is_active: true, tax_rate_type: 'reduced', promo_enabled: false, promo_qty: '3', promo_price: '' }); setShopPhotoKey((k) => k + 1) }}>
                   Batal ubah
                 </button>
               )}
@@ -2110,10 +2237,10 @@ export default function AdminPage() {
                   {p.image_url ? <img src={p.image_url} alt="" className="admin-shop-thumb" /> : <span className="admin-shop-thumb admin-shop-thumb--placeholder">{p.name.charAt(0)}</span>}
                   <div style={{ flex: 1 }}>
                     <strong>{p.name} · {formatYen(p.price)}</strong>
-                    <p className="admin-muted admin-small">{p.category} · Stok {p.stock === -1 ? 'tidak dilacak' : p.stock} · {p.is_active ? 'Aktif' : 'Nonaktif'}</p>
+                    <p className="admin-muted admin-small">{p.category} · Stok {p.stock === -1 ? 'tidak dilacak' : p.stock} · {p.is_active ? 'Aktif' : 'Nonaktif'}{p.promo_enabled ? ` · Promo ${p.promo_qty} = ${formatYen(p.promo_price)}` : ''}</p>
                   </div>
                   <div className="admin-row-actions">
-                    <button type="button" onClick={() => { setShopForm({ id: p.id, category_id: String(p.category_id), name: p.name, price: String(p.price), stock: String(p.stock), image_url: p.image_url || '', is_active: p.is_active, tax_rate_type: p.tax_rate_type || 'reduced' }); scrollToForm(shopFormRef) }}>Ubah</button>
+                    <button type="button" onClick={() => { setShopForm({ id: p.id, category_id: String(p.category_id), name: p.name, price: String(p.price), stock: String(p.stock), image_url: p.image_url || '', is_active: p.is_active, tax_rate_type: p.tax_rate_type || 'reduced', promo_enabled: Boolean(p.promo_enabled), promo_qty: String(p.promo_qty || 3), promo_price: p.promo_price ? String(p.promo_price) : '' }); scrollToForm(shopFormRef) }}>Ubah</button>
                     {!p.is_active && (
                       <button type="button" onClick={() => setConfirmDialog({
                         title: `Aktifkan lagi produk ${p.name}?`,
@@ -2121,7 +2248,7 @@ export default function AdminPage() {
                         confirmLabel: 'Aktifkan lagi',
                         run: async () => {
                           try {
-                            await updateShopProduct(p.id, { category_id: p.category_id, name: p.name, price: p.price, stock: p.stock, image_url: p.image_url || '', is_active: true, tax_rate_type: p.tax_rate_type || 'reduced' })
+                            await updateShopProduct(p.id, { category_id: p.category_id, name: p.name, price: p.price, stock: p.stock, image_url: p.image_url || '', is_active: true, tax_rate_type: p.tax_rate_type || 'reduced', promo_enabled: Boolean(p.promo_enabled), promo_qty: p.promo_qty || 0, promo_price: p.promo_price || 0 })
                             await loadShop()
                             setNotice(`Produk ${p.name} diaktifkan lagi.`)
                           } catch (err) { showError(err) }
@@ -2144,10 +2271,42 @@ export default function AdminPage() {
           </div>
         )}
 
+        {tab === 'tagihan' && (
+          <section className="admin-card">
+            <h2>Tagihan belum lunas</h2>
+            <p className="admin-muted">Batalkan tagihan hanya untuk yang belum bayar. Dapur diberi tahu, meja terbuka, dan pembatalan tercatat di Riwayat.</p>
+            <button type="button" onClick={loadAdminBills} disabled={adminBillsLoading}>
+              {adminBillsLoading ? 'Memuat…' : 'Muat ulang'}
+            </button>
+            {adminBills.length === 0 ? (
+              <p className="admin-muted">Tidak ada tagihan belum lunas.</p>
+            ) : (
+              <ul className="admin-history-list">
+                {adminBills.map((bill) => (
+                  <li key={bill.table_id} className="admin-history-row">
+                    <div>
+                      <strong>Meja {bill.table_number} · {bill.bill_code} · {formatYen(bill.total)}</strong>
+                      <p className="admin-muted admin-small">
+                        {(bill.orders || []).length} pesanan
+                        {(bill.shop_items || []).filter((item) => item.line_status !== 'voided').length > 0 ? ` · ${(bill.shop_items || []).filter((item) => item.line_status !== 'voided').length} barang toko` : ''}
+                        {bill.promo_discount ? ` · Promo -${formatYen(bill.promo_discount)}` : ''}
+                        {bill.finished ? ' · Sudah selesai' : ''}
+                      </p>
+                    </div>
+                    <button type="button" className="admin-button--danger" onClick={() => { setCancelTarget(bill); setCancelReason(''); setCancelError('') }}>
+                      Batalkan Tagihan
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
         {tab === 'history' && (
           <section className="admin-card">
             <h2>Riwayat pembayaran</h2>
-            <p className="admin-muted">Menghapus riwayat hanya menghapus catatan pembayaran.</p>
+            <p className="admin-muted">Edit History adalah koreksi tercatat: data lama tersimpan sebelum-sesudah. Menghapus riwayat hanya menghapus catatan pembayaran; audit pembatalan tidak ikut terhapus.</p>
             <div className="admin-history-filters">
               <label className="admin-field">
                 <span>Periode</span>
@@ -2232,10 +2391,10 @@ export default function AdminPage() {
                   <li key={row.payment_id} className="admin-history-row">
                     <div>
                       <strong>
-                        {row.bill_code} · {row.source === 'toko' ? 'Toko' : row.source === 'tabehodai' ? 'Tabehodai' : `Meja ${row.table_number}`} · {formatYen(row.total)}
+                        {row.bill_code} · {row.source === 'toko' ? 'Toko' : row.source === 'tabehodai' ? 'Tabehodai' : row.source === 'batal' ? `Batal · Meja ${row.table_number}` : `Meja ${row.table_number}`}{row.corrected ? ' · Terkoreksi' : ''} · {row.source === 'batal' ? 'Dibatalkan' : formatYen(row.total)}
                       </strong>
                       <p className="admin-muted admin-small">
-                        Waktu bayar: {new Date(row.created_at).toLocaleString('id-ID')} · Kasir: {row.cashier || '-'} · Dibayar {formatYen(row.amount_paid)}, kembalian {formatYen(row.change_amount)} · Pajak konsumsi {row.tax_percent}%{row.tax_note ? ` · ${row.tax_note}` : ''}
+                        {row.source === 'batal' ? 'Waktu batal' : 'Waktu bayar'}: {new Date(row.created_at).toLocaleString('id-ID')} · {row.source === 'batal' ? 'Dibatalkan oleh' : 'Kasir'}: {row.cashier || '-'}{row.source === 'batal' ? '' : ` · Dibayar ${formatYen(row.amount_paid)}, kembalian ${formatYen(row.change_amount)} · Pajak konsumsi ${row.tax_percent}%${row.promo_discount ? ` · Promo -${formatYen(row.promo_discount)}` : ''}`}{row.tax_note ? ` · ${row.source === 'batal' ? 'Alasan: ' : ''}${row.tax_note}` : ''}
                       </p>
                       <button type="button" onClick={async () => {
                         if (historyOpen[row.payment_id]) { setHistoryOpen((prev) => ({ ...prev, [row.payment_id]: null })); return }
@@ -2246,9 +2405,14 @@ export default function AdminPage() {
                         <HistoryDetailView detail={historyOpen[row.payment_id]} />
                       )}
                     </div>
-                    <button type="button" className="admin-button--danger" onClick={() => handleDeleteHistoryItem(row)}>
-                      Hapus
-                    </button>
+                    {row.source !== 'batal' && (
+                      <div className="admin-row-actions">
+                        <button type="button" onClick={() => openHistoryCorrection(row)}>Edit History</button>
+                        <button type="button" className="admin-button--danger" onClick={() => handleDeleteHistoryItem(row)}>
+                          Hapus
+                        </button>
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -2256,6 +2420,78 @@ export default function AdminPage() {
           </section>
         )}
       </main>
+      {cancelTarget && (
+        <div className="admin-popup-backdrop" role="dialog" aria-modal="true" aria-label="Batalkan tagihan">
+          <div className="admin-popup admin-popup--wide">
+            <h3>Batalkan Tagihan?</h3>
+            <p>Tagihan <strong>{cancelTarget.bill_code}</strong> Meja {cancelTarget.table_number} sebesar <strong>{formatYen(cancelTarget.total)}</strong> dibatalkan seluruhnya. Dapur diberi tahu, meja terbuka, stok toko tidak berkurang, dan audit tersimpan di Riwayat.</p>
+            <label className="admin-field"><span>Alasan batal (wajib)</span>
+              <input type="text" value={cancelReason} maxLength={200} onChange={(e) => setCancelReason(e.target.value)} placeholder="Contoh: tamu pergi / salah meja" />
+            </label>
+            {cancelError && <p className="admin-alert admin-alert--error" role="alert">{cancelError}</p>}
+            <div className="admin-row-actions">
+              <button type="button" autoFocus disabled={cancelBusy} onClick={() => setCancelTarget(null)}>Batal</button>
+              <button type="button" className="admin-button--danger" disabled={cancelBusy || !cancelReason.trim()} onClick={confirmCancelAdminBill}>
+                {cancelBusy ? 'Membatalkan…' : 'Konfirmasi Batalkan Tagihan'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {historyCorrection && (
+        <div className="admin-popup-backdrop" role="dialog" aria-modal="true" aria-label="Edit History">
+          <div className="admin-popup admin-popup--wide admin-correction-popup">
+            <h3>Edit History {historyCorrection.row.bill_code}</h3>
+            <p className="admin-muted admin-small">
+              Koreksi tercatat khusus Admin. Total sekarang {formatYen(historyCorrection.row.total)}.
+              Data lama tetap tersimpan sebagai sebelum, hasil baru sebagai sesudah.
+              Pajak, promo, dan stok dihitung ulang server. Qty 0 menghapus item dari total.
+            </p>
+            <div className="admin-correction-grid">
+              <label className="admin-field"><span>Tanggal</span>
+                <input type="date" value={historyCorrection.date} onChange={(e) => setHistoryCorrection({ ...historyCorrection, date: e.target.value })} />
+              </label>
+              <label className="admin-field"><span>Uang dibayar (yen)</span>
+                <input type="number" min="0" inputMode="numeric" value={historyCorrection.amountPaid} onChange={(e) => setHistoryCorrection({ ...historyCorrection, amountPaid: e.target.value })} />
+              </label>
+            </div>
+            <div className="admin-correction-items">
+              {historyCorrection.items.map((item, index) => (
+                <div key={item.id ?? index} className="admin-correction-item">
+                  <label className="admin-field"><span>Nama item</span>
+                    <input type="text" value={item.name} onChange={(e) => {
+                      const items = [...historyCorrection.items]; items[index] = { ...items[index], name: e.target.value }
+                      setHistoryCorrection({ ...historyCorrection, items })
+                    }} />
+                  </label>
+                  <label className="admin-field"><span>Qty</span>
+                    <input type="number" min="0" max="999" inputMode="numeric" value={item.qtyText} onChange={(e) => {
+                      const items = [...historyCorrection.items]; items[index] = { ...items[index], qtyText: e.target.value }
+                      setHistoryCorrection({ ...historyCorrection, items })
+                    }} />
+                  </label>
+                  <label className="admin-field"><span>Harga satuan (yen)</span>
+                    <input type="number" min="0" inputMode="numeric" value={item.priceText} onChange={(e) => {
+                      const items = [...historyCorrection.items]; items[index] = { ...items[index], priceText: e.target.value }
+                      setHistoryCorrection({ ...historyCorrection, items })
+                    }} />
+                  </label>
+                </div>
+              ))}
+            </div>
+            <label className="admin-field"><span>Alasan koreksi (wajib)</span>
+              <input type="text" value={historyCorrection.reason} maxLength={200} onChange={(e) => setHistoryCorrection({ ...historyCorrection, reason: e.target.value })} placeholder="Contoh: tanggal salah catat / qty sebenarnya 4" />
+            </label>
+            {correctionError && <p className="admin-alert admin-alert--error" role="alert">{correctionError}</p>}
+            <div className="admin-row-actions">
+              <button type="button" autoFocus disabled={correctionBusy} onClick={() => setHistoryCorrection(null)}>Batal</button>
+              <button type="button" className="admin-login-button" disabled={correctionBusy || !historyCorrection.reason.trim()} onClick={confirmHistoryCorrection}>
+                {correctionBusy ? 'Menyimpan…' : 'Konfirmasi Koreksi History'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {categoryPopup && (
         <div className="admin-popup-backdrop" role="dialog" aria-modal="true">
           <div className="admin-popup">

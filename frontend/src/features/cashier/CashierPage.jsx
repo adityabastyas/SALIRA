@@ -5,6 +5,8 @@ import { downloadRecapPdf, periodLabel, periodSlug, printRecap } from '../../api
 import {
   ApiError,
   addBillShopItems,
+  cancelBill,
+  promoForProduct,
   clearStaffAuth,
   correctOrderItem,
   createManualOrder,
@@ -134,6 +136,8 @@ function stockLabel(menu) {
 
 
 function ProductCard({ p, qty, onAdd, onRemove, maxQty = Infinity }) {
+  const promo = promoForProduct(p, qty)
+  const hasPromo = p.promo_enabled && p.promo_qty >= 2 && p.promo_price > 0 && p.promo_price < p.price * p.promo_qty
   return (
     <div className={qty > 0 ? 'shop-product shop-product--selected' : 'shop-product'}>
       <button type="button" className="shop-product-main" disabled={p.stock === 0 || qty >= maxQty} onClick={onAdd}>
@@ -141,6 +145,14 @@ function ProductCard({ p, qty, onAdd, onRemove, maxQty = Infinity }) {
         {qty > 0 && <span className="shop-product-badge">{qty}</span>}
         <strong className="shop-product-name">{p.name}</strong>
         <span className="shop-product-price">{formatYen(p.price)}</span>
+        {hasPromo && (
+          <span className="shop-product-promo">
+            Promo {p.promo_qty} = {formatYen(p.promo_price)}
+            {promo.discount > 0
+              ? ` · hemat ${formatYen(promo.discount)}`
+              : qty > 0 ? ` · tambah ${p.promo_qty - (qty % p.promo_qty)} lagi` : ''}
+          </span>
+        )}
         <span className="shop-product-stock">{p.stock === 0 ? 'Habis' : p.stock > 0 ? `Stok ${p.stock}` : 'Stok tersedia'}</span>
       </button>
       <div className="shop-stepper">
@@ -317,6 +329,10 @@ export default function CashierPage() {
   const [removeShopReason, setRemoveShopReason] = useState('')
   const [removeShopBusy, setRemoveShopBusy] = useState(false)
   const [removeShopError, setRemoveShopError] = useState('')
+  const [cancelBillOpen, setCancelBillOpen] = useState(false)
+  const [cancelBillReason, setCancelBillReason] = useState('')
+  const [cancelBillBusy, setCancelBillBusy] = useState(false)
+  const [cancelBillError, setCancelBillError] = useState('')
 
   function handleAuthError(err) {
     if (err instanceof ApiError && err.status === 401) {
@@ -599,10 +615,14 @@ export default function CashierPage() {
 
   const shopLines = useMemo(
     () => shopProducts.filter((p) => shopCart[p.id] > 0)
-      .map((p) => ({ ...p, qty: shopCart[p.id], subtotal: p.price * shopCart[p.id] })),
+      .map((p) => {
+        const promo = promoForProduct(p, shopCart[p.id])
+        return { ...p, qty: shopCart[p.id], subtotal: promo.subtotal, gross_subtotal: promo.gross, promo_discount: promo.discount, promo_bundles: promo.bundles }
+      }),
     [shopProducts, shopCart],
   )
   const shopSubtotal = shopLines.reduce((sum, l) => sum + l.subtotal, 0)
+  const shopPromoDiscount = shopLines.reduce((sum, l) => sum + (l.promo_discount || 0), 0)
   const { groups: shopTaxGroups, tax: shopTax, total: shopTotal } = calcTaxGroups(
     shopLines.map((l) => ({ rate_type: l.tax_rate_type, subtotal: l.subtotal })), settings,
   )
@@ -630,7 +650,7 @@ export default function CashierPage() {
       setShopError(`Uang kurang ${formatYen(shopTotal - shopPaid)}.`)
       return
     }
-    const lines = shopLines.map((l) => `${l.name} x ${l.qty} = ${formatYen(l.subtotal)}`).join('\n')
+    const lines = shopLines.map((l) => `${l.name} x ${l.qty} = ${formatYen(l.gross_subtotal)}${l.promo_discount ? `\nPromo ${l.name}: -${formatYen(l.promo_discount)}` : ''}`).join('\n')
     setSaleConfirm({
       kind: 'shop',
       title: 'Catat penjualan toko?',
@@ -719,13 +739,28 @@ export default function CashierPage() {
   const billShopCartLines = useMemo(
     () => shopProducts
       .filter((product) => (billShopCart[product.id] || 0) > 0)
-      .map((product) => ({
-        ...product,
-        qty: billShopCart[product.id],
-        subtotal: product.price * billShopCart[product.id],
-      }))
+      .map((product) => {
+        const qty = billShopCart[product.id]
+        // Promo dihitung dari total produk yang sama di tagihan:
+        // sudah ada 2 lalu tambah 1 harus langsung kena paket 3,
+        // jadi harga tambahan = efektif sesudah - efektif sebelum.
+        const existingQty = billShopItems
+          .filter((item) => item.product_id === product.id && !isVoidedLine(item))
+          .reduce((sum, item) => sum + Number(item.qty || 0), 0)
+        const before = promoForProduct(product, existingQty)
+        const after = promoForProduct(product, existingQty + qty)
+        return {
+          ...product,
+          qty,
+          subtotal: after.subtotal - before.subtotal,
+          gross_subtotal: product.price * qty,
+          promo_discount: after.discount - before.discount,
+        }
+      })
       .sort((a, b) => a.name.localeCompare(b.name, 'id', { sensitivity: 'base' }) || a.id - b.id),
-    [shopProducts, billShopCart],
+    // billShopItems diturunkan dari selectedBill
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [shopProducts, billShopCart, selectedBill],
   )
   const billShopCartQty = billShopCartLines.reduce((sum, line) => sum + line.qty, 0)
   const billShopCartSubtotal = billShopCartLines.reduce((sum, line) => sum + line.subtotal, 0)
@@ -949,6 +984,37 @@ export default function CashierPage() {
     }
   }
 
+  async function confirmCancelBill() {
+    if (!selectedBill || cancelBillBusy) return
+    if (!cancelBillReason.trim()) {
+      setCancelBillError('Alasan batal wajib diisi.')
+      return
+    }
+    const bill = selectedBill
+    const idemKind = `bill-cancel-${bill.table_id}-${bill.bill_code}`
+    setCancelBillBusy(true)
+    setCancelBillError('')
+    try {
+      const result = await cancelBill(bill.table_id, {
+        reason: cancelBillReason.trim(),
+        idemKey: persistentIdemKey(idemKind),
+        expectedTotal: bill.total,
+      })
+      clearIdemKey(idemKind)
+      setCancelBillOpen(false)
+      setCancelBillReason('')
+      setSelectedBill(null)
+      setAmountText('')
+      setBillNotice(`Tagihan ${result.bill_code} Meja ${result.table_number} dibatalkan. Meja sudah terbuka dan dapur diberi tahu.`)
+      await loadData()
+      await loadHistoryData()
+    } catch (err) {
+      if (!handleAuthError(err)) setCancelBillError(err.message)
+    } finally {
+      setCancelBillBusy(false)
+    }
+  }
+
   async function openBillByCode(event) {
     event?.preventDefault()
     const code = billCodeInput.trim().toUpperCase()
@@ -1010,6 +1076,7 @@ export default function CashierPage() {
       }
       const payment = await payBillByCode(selectedBill.bill_code, payload)
       clearIdemKey('bill-pay')
+    if (selectedBill) clearIdemKey(`bill-cancel-${selectedBill.table_id}-${selectedBill.bill_code}`)
       const billSnapshot = selectedBill
       const paymentTimeLabel = new Date().toLocaleString('id-ID')
       setLastPayment(payment)
@@ -1089,6 +1156,7 @@ export default function CashierPage() {
     clearIdemKey('tabehodai')
     clearIdemKey('manual')
     clearIdemKey('bill-pay')
+    if (selectedBill) clearIdemKey(`bill-cancel-${selectedBill.table_id}-${selectedBill.bill_code}`)
     setAuth(null)
     setUsername(''); setPassword('')
     setTab('bills')
@@ -1106,6 +1174,7 @@ export default function CashierPage() {
     setCorrection(null); setCorrError(''); setCorrReason('')
     setBillShopOpen(false); setBillShopProductId(null); setBillShopError(''); setBillShopNotice('')
     setRemoveShopTarget(null); setRemoveShopReason(''); setRemoveShopError('')
+    setCancelBillOpen(false); setCancelBillReason(''); setCancelBillError('')
     setPayError(''); setPayConfirm(false); setUnlockConfirm(false)
     setLastPayment(null); setLastReceipt(null); setReceiptNotice('')
     // Manual
@@ -1782,6 +1851,12 @@ export default function CashierPage() {
                         <dd>{formatYen(billShopSubtotal)}</dd>
                       </div>
                     )}
+                    {(selectedBill.promo_lines || []).map((line, index) => (
+                      <div key={index} className="cashier-promo-line">
+                        <dt>Promo {line.name} ({line.bundles} paket × {line.promo_qty} = {formatYen(line.promo_price)})</dt>
+                        <dd>-{formatYen(line.discount)}</dd>
+                      </div>
+                    ))}
                     <div>
                       <dt>Subtotal</dt>
                       <dd>{formatYen(selectedBill.subtotal)}</dd>
@@ -1851,6 +1926,19 @@ export default function CashierPage() {
                       ? ''
                       : ' Printer & laci nonaktif: tidak ada cetak, laci tidak terbuka.'}
                   </p>
+                  <div className="cashier-danger-zone">
+                    <button
+                      type="button"
+                      className="cashier-danger-button"
+                      disabled={paying || cancelBillBusy}
+                      onClick={() => { setCancelBillReason(''); setCancelBillError(''); setCancelBillOpen(true) }}
+                    >
+                      Batalkan Tagihan
+                    </button>
+                    <span className="cashier-muted cashier-small">
+                      Hanya untuk tagihan belum bayar. Dapur diberi tahu, meja terbuka, tercatat di History.
+                    </span>
+                  </div>
                 </>
               )}
             </section>
@@ -2066,11 +2154,13 @@ export default function CashierPage() {
         {tab === 'tabehodai' && (() => {
           const price = hodaiPrice === '' ? (settings?.tabehodai_price ?? 2000) : Number(hodaiPrice || 0)
           const extrasLines = shopProducts.filter((p) => hodaiCart[p.id] > 0)
-          const extras = extrasLines.reduce((n, p) => n + p.price * hodaiCart[p.id], 0)
+            .map((p) => ({ ...p, qty: hodaiCart[p.id], ...promoForProduct(p, hodaiCart[p.id]) }))
+          const extras = extrasLines.reduce((n, p) => n + p.subtotal, 0)
+          const extrasPromo = extrasLines.reduce((n, p) => n + (p.discount || 0), 0)
           // Tabehodai sendiri tanpa pajak (keputusan lama); yang
           // kena pajak hanya extras toko, tarifnya masing-masing.
           const { groups: hodaiTaxGroups, tax, total: extrasTotal } = calcTaxGroups(
-            extrasLines.map((p) => ({ rate_type: p.tax_rate_type, subtotal: p.price * hodaiCart[p.id] })),
+            extrasLines.map((p) => ({ rate_type: p.tax_rate_type, subtotal: p.subtotal })),
             settings,
           )
           const total = hodaiPeople * price + extrasTotal
@@ -2112,14 +2202,14 @@ export default function CashierPage() {
               <ul className="cashier-cart-list">
                 {extrasLines.map((p) => (
                   <li key={p.id} className="cashier-cart-line">
-                    <span>{p.name} x {hodaiCart[p.id]}</span>
-                    <strong>{formatYen(p.price * hodaiCart[p.id])}</strong>
+                    <span>{p.name} x {p.qty}{p.discount ? ` · promo -${formatYen(p.discount)}` : ''}</span>
+                    <strong>{formatYen(p.subtotal)}</strong>
                     <button type="button" onClick={() => setHodaiCart((prev) => ({ ...prev, [p.id]: Math.max(0, (prev[p.id] || 0) - 1) }))}>−</button>
                   </li>
                 ))}
               </ul>
             )}
-            <p>Tabehodai {formatYen(hodaiPeople * price)}{extras > 0 ? ` + barang ${formatYen(extras)}` : ''}{tax > 0 ? (taxIncluded ? ` (pajak konsumsi di dalam harga ${formatYen(tax)})` : ` + pajak konsumsi ${formatYen(tax)}`) : ''}</p>
+            <p>Tabehodai {formatYen(hodaiPeople * price)}{extras > 0 ? ` + barang ${formatYen(extras)}${extrasPromo ? ` (promo -${formatYen(extrasPromo)})` : ''}` : ''}{tax > 0 ? (taxIncluded ? ` (pajak konsumsi di dalam harga ${formatYen(tax)})` : ` + pajak konsumsi ${formatYen(tax)}`) : ''}</p>
             <p>Total <strong>{formatYen(total)}</strong></p>
             <label className="cashier-field">
               <span>Uang dibayar (yen)</span>
@@ -2142,8 +2232,8 @@ export default function CashierPage() {
                 // nominal atau tekan tombol Uang Pas dulu.
                 if (hodaiPaid === '') { setHodaiMsg('Isi uang dibayar dulu, atau tekan Uang Pas.'); return }
                 if (Number(hodaiPaid) < total) { setHodaiMsg(`Uang kurang ${formatYen(total - Number(hodaiPaid))}.`); return }
-                const items = extrasLines.map((p) => ({ product_id: p.id, qty: hodaiCart[p.id] }))
-                const extraLines = extrasLines.map((p) => `${p.name} x ${hodaiCart[p.id]} = ${formatYen(p.price * hodaiCart[p.id])}`).join('\n')
+                const items = extrasLines.map((p) => ({ product_id: p.id, qty: p.qty }))
+                const extraLines = extrasLines.map((p) => `${p.name} x ${p.qty} = ${formatYen(p.gross)}${p.discount ? `\nPromo ${p.name}: -${formatYen(p.discount)}` : ''}`).join('\n')
                 setSaleConfirm({
                   kind: 'tabehodai',
                   title: 'Catat tabehodai?',
@@ -2236,7 +2326,7 @@ export default function CashierPage() {
                 <li key={l.id} className="cashier-history-row">
                   <div className="cashier-history-head">
                     <strong>{l.name}</strong>
-                    <span>{formatYen(l.price)} x {l.qty}</span>
+                    <span>{formatYen(l.price)} x {l.qty}{l.promo_discount ? ` · promo -${formatYen(l.promo_discount)}` : ''}</span>
                     <span>{formatYen(l.subtotal)}</span>
                   </div>
                   <div className="cashier-row-actions">
@@ -2247,7 +2337,7 @@ export default function CashierPage() {
                 </li>
               ))}
             </ul>
-            <p>Subtotal {formatYen(shopSubtotal)} · Pajak konsumsi{settings?.tax_excluded === false ? ' (di dalam harga)' : ''} {formatYen(shopTax)}{shopTaxGroups.length > 1 ? ` (${taxBreakdownText(shopTaxGroups, settings?.tax_excluded === false)})` : ''} · <strong>Total {formatYen(shopTotal)}</strong></p>
+            <p>{shopPromoDiscount > 0 ? <>Promo <strong>-{formatYen(shopPromoDiscount)}</strong> · </> : null}Subtotal {formatYen(shopSubtotal)} · Pajak konsumsi{settings?.tax_excluded === false ? ' (di dalam harga)' : ''} {formatYen(shopTax)}{shopTaxGroups.length > 1 ? ` (${taxBreakdownText(shopTaxGroups, settings?.tax_excluded === false)})` : ''} · <strong>Total {formatYen(shopTotal)}</strong></p>
             <label className="cashier-field">
               <span>Uang tunai diterima (yen)</span>
               <input type="text" inputMode="numeric" placeholder="Contoh: 2000" value={shopPaidText} onChange={(e) => setShopPaidText(e.target.value)} />
@@ -2376,17 +2466,17 @@ export default function CashierPage() {
                 <li key={row.payment_id} className="cashier-history-row">
                   <div className="cashier-history-head">
                     <strong>{row.bill_code}</strong>
-                    <span>{row.source === 'toko' ? 'Toko' : row.source === 'tabehodai' ? 'Tabehodai' : `Meja ${row.table_number}`}</span>
-                    <span>{formatYen(row.total)}</span>
+                    <span>{row.source === 'toko' ? 'Toko' : row.source === 'tabehodai' ? 'Tabehodai' : row.source === 'batal' ? `Batal · Meja ${row.table_number}` : `Meja ${row.table_number}`}{row.corrected ? ' · Terkoreksi' : ''}</span>
+                    <span>{row.source === 'batal' ? 'Dibatalkan' : formatYen(row.total)}</span>
                   </div>
                   <span className="cashier-muted cashier-small">
                     {new Date(row.created_at).toLocaleString('id-ID')} · Kasir: {row.cashier} ·{' '}
                     Dibayar {formatYen(row.amount_paid)} · Kembalian{' '}
                     {formatYen(row.change_amount)} · Pajak konsumsi {row.tax_percent}%{' '}
-                    {formatYen(row.tax_amount)}
+                    {formatYen(row.tax_amount)}{row.promo_discount ? ` · Promo -${formatYen(row.promo_discount)}` : ''}
                   </span>
                   {row.tax_note && (
-                    <span className="cashier-muted cashier-small">Catatan pajak: {row.tax_note}</span>
+                    <span className="cashier-muted cashier-small">{row.source === 'batal' ? 'Alasan batal' : 'Catatan pajak'}: {row.tax_note}</span>
                   )}
                   <button type="button" onClick={async () => {
                     if (historyOpen[row.payment_id]) { setHistoryOpen((prev) => ({ ...prev, [row.payment_id]: null })); return }
@@ -2804,6 +2894,34 @@ export default function CashierPage() {
         </div>
       )}
 
+      {cancelBillOpen && selectedBill && (
+        <div className="cashier-modal-overlay" onClick={() => { if (!cancelBillBusy) setCancelBillOpen(false) }}>
+          <div className="cashier-modal" role="dialog" aria-modal="true" aria-label="Batalkan tagihan" onClick={(e) => e.stopPropagation()}>
+            <div className="cashier-modal-head">
+              <h2>Batalkan Tagihan?</h2>
+              <button type="button" className="cashier-modal-close" disabled={cancelBillBusy} onClick={() => setCancelBillOpen(false)} aria-label="Tutup">×</button>
+            </div>
+            <p>
+              Tagihan <strong>{selectedBill.bill_code}</strong> Meja {selectedBill.table_number}
+              {' '}sebesar <strong>{formatYen(selectedBill.total)}</strong> dibatalkan seluruhnya.
+              Dapur diberi tahu, meja kembali terbuka, stok toko tidak berkurang.
+              Pembatalan tercatat di History dengan nama dan alasan.
+            </p>
+            <label className="cashier-field">
+              <span>Alasan batal (wajib)</span>
+              <input type="text" placeholder="Contoh: tamu pergi / salah meja" value={cancelBillReason} maxLength={200} onChange={(e) => setCancelBillReason(e.target.value)} />
+            </label>
+            {cancelBillError && <p className="cashier-alert cashier-alert--error" role="alert">{cancelBillError}</p>}
+            <div className="cashier-modal-foot">
+              <button type="button" className="cashier-cancel-button" disabled={cancelBillBusy} onClick={() => setCancelBillOpen(false)}>Batal</button>
+              <button type="button" className="cashier-danger-button" disabled={cancelBillBusy || !cancelBillReason.trim()} onClick={confirmCancelBill}>
+                {cancelBillBusy ? 'Membatalkan…' : 'Konfirmasi Batalkan Tagihan'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <ConfirmDialog
         open={!!maintenanceError}
         title="Mode Perbaikan gagal diubah"
@@ -2849,7 +2967,7 @@ export default function CashierPage() {
         title="Bayar tagihan?"
         message={
           selectedBill && payPreview
-            ? `Bayar tagihan ${selectedBill.bill_code} (Meja ${selectedBill.table_number})?${billShopSubtotal > 0 ? `\nTermasuk barang toko: ${formatYen(billShopSubtotal)}` : ''}\nTotal: ${formatYen(payPreview.total)}\nDibayar: ${formatYen(payPreview.paid)}\nKembalian: ${formatYen(payPreview.change)}`
+            ? `Bayar tagihan ${selectedBill.bill_code} (Meja ${selectedBill.table_number})?${billShopSubtotal > 0 ? `\nTermasuk barang toko: ${formatYen(billShopSubtotal)}` : ''}${selectedBill.promo_discount ? `\nPromo: -${formatYen(selectedBill.promo_discount)}` : ''}\nTotal: ${formatYen(payPreview.total)}\nDibayar: ${formatYen(payPreview.paid)}\nKembalian: ${formatYen(payPreview.change)}`
             : ''
         }
         confirmLabel="Bayar"

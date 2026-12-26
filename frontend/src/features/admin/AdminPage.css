@@ -616,3 +616,14 @@
   .admin-menu-row .menu-photo, .admin-shop-thumb { width: 58px; height: 58px; }
   .admin-row-actions { grid-template-columns: minmax(0, 1fr); }
 }
+
+.admin-popup--wide { width: min(760px, 100%); max-height: calc(100dvh - 32px); overflow-y: auto; }
+.admin-promo-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 12px; border: 1px solid #bbf7d0; border-radius: 14px; background: #f0fdf4; }
+.admin-promo-fields p { grid-column: 1 / -1; margin: 0; }
+.admin-correction-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.admin-correction-items { display: grid; gap: 10px; margin: 12px 0; }
+.admin-correction-item { display: grid; grid-template-columns: minmax(0, 2fr) 90px 150px; gap: 10px; align-items: end; padding: 10px; border: 1px solid #e3cfb4; border-radius: 14px; background: #fffdf8; }
+@media (max-width: 640px) {
+  .admin-promo-fields, .admin-correction-grid, .admin-correction-item { grid-template-columns: 1fr; }
+  .admin-popup--wide { max-height: calc(100dvh - 24px - env(safe-area-inset-bottom)); }
+}

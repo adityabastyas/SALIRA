@@ -79,13 +79,36 @@ function receiptItems(bill) {
   ]
 }
 
+// Baris promo untuk struk: dari promo_lines snapshot backend, atau
+// diturunkan dari diskon per item bila snapshot tidak ada.
+function promoLinesOf(bill, payment) {
+  const lines = payment?.promo_lines || bill?.promo_lines
+  if (Array.isArray(lines) && lines.length > 0) return lines
+  return receiptItems(bill)
+    .filter((item) => Number(item.promo_discount || 0) > 0)
+    .map((item) => ({
+      name: item.name, bundles: item.promo_bundles || 1,
+      promo_qty: item.promo_qty || 0, promo_price: item.promo_price || 0,
+      discount: Number(item.promo_discount || 0),
+    }))
+}
+
+function promoDiscountOf(bill, payment) {
+  return Number(payment?.promo_discount ?? bill?.promo_discount ??
+    promoLinesOf(bill, payment).reduce((n, l) => n + Number(l.discount || 0), 0))
+}
+
+function isCorrectedReceipt(bill, payment) {
+  return Boolean(payment?.corrected || bill?.corrected || payment?.history_corrected || bill?.history_corrected)
+}
+
 function itemsRows(items, markReduced = true) {
   return activeItems(items)
     .map((item) => {
       const variants = variantText(item)
       const note = item.note ? ` <span class="note">(catatan: ${escapeHtml(item.note)})</span>` : ''
       const unit = item.price_snapshot ?? item.price ?? item.unit_price ?? (item.qty ? Math.round(item.subtotal / item.qty) : item.subtotal)
-      return `<tr><td>${escapeHtml(item.name)}${markReduced && item.tax_rate_type === 'reduced' ? ' ※' : ''}${variants ? ` <span class="note">(${escapeHtml(variants)})</span>` : ''}${note}<br>&nbsp;&nbsp;${item.qty} x ${formatYen(unit)}</td><td class="r">${formatYen(item.subtotal)}</td></tr>`
+      return `<tr><td>${escapeHtml(item.name)}${markReduced && item.tax_rate_type === 'reduced' ? ' ※' : ''}${variants ? ` <span class="note">(${escapeHtml(variants)})</span>` : ''}${note}<br>&nbsp;&nbsp;${item.qty} x ${formatYen(unit)}</td><td class="r">${formatYen(item.gross_subtotal ?? item.subtotal)}</td></tr>`
     })
     .join('')
 }
@@ -236,9 +259,10 @@ export function printReceiptViaBrowser(bill, payment, paymentTimeLabel) {
     ${receiptContact().address ? `<p class="center">${escapeHtml(receiptContact().address)}</p>` : ''}
     ${receiptContact().phone ? `<p class="center">TEL ${escapeHtml(receiptContact().phone)}</p>` : ''}
     <p class="center">登録番号 T3011101073617</p>
+    ${isCorrectedReceipt(bill, payment) ? '<p class="center"><strong>【訂正済み】STRUK KOREKSI</strong></p>' : ''}
     <p class="center">${bill.table_number > 0 ? `<strong>${bill.table_number}番テーブル</strong> ` : ''}${escapeHtml(bill.bill_code)}</p>
     <hr>
-    <table>${itemsRows(receiptItems(bill))}</table>
+    <table>${itemsRows(receiptItems(bill))}${promoLinesOf(bill, payment).map((l) => `<tr><td>Promo ${escapeHtml(l.name)} (${l.bundles} paket${l.promo_qty ? ` × ${l.promo_qty}` : ''}${l.promo_price ? ` = ${formatYen(l.promo_price)}` : ''})</td><td class="r">-${formatYen(l.discount)}</td></tr>`).join('')}</table>
     <p>小計: ${formatYen(bill.subtotal)}</p>
     ${taxIncluded ? '' : taxLine}
     <p class="total">合計: ${formatYen(payment.total ?? bill.total)}</p>
@@ -285,8 +309,8 @@ function bridgeItems(rawItems) {
       })
       .filter(Boolean),
     note: item.note ? String(item.note) : '',
-    subtotal: Number(item.subtotal || 0),
-    formatted_subtotal: formatYen(item.subtotal || 0),
+    subtotal: Number(item.gross_subtotal ?? item.subtotal ?? 0),
+    formatted_subtotal: formatYen(item.gross_subtotal ?? item.subtotal ?? 0),
     formatted_unit: formatYen(item.price_snapshot ?? item.price ?? item.unit_price ?? (item.qty ? Math.round((item.subtotal || 0) / item.qty) : item.subtotal || 0)),
     tax_rate_type: item.tax_rate_type || 'standard',
     tax_percent: Number(item.tax_percent || 0),
@@ -361,7 +385,24 @@ function bridgeReceiptPayload(bill, payment, paymentTimeLabel, opts) {
     manual,
     table_number: Number(bill.table_number),
     bill_code: String(bill.bill_code),
-    items: bridgeItems(receiptItems(bill)),
+    // Promo dikirim sebagai baris item negatif supaya bridge lama
+    // (tanpa update APK) tetap mencetak diskonnya; field promo_*
+    // di bawah untuk bridge yang lebih baru.
+    items: [
+      ...bridgeItems(receiptItems(bill)),
+      ...promoLinesOf(bill, payment).map((l) => ({
+        qty: 1,
+        name: `Promo ${l.name} (${l.bundles} paket${l.promo_qty ? ` x ${l.promo_qty}` : ''}${l.promo_price ? ` = ${formatYen(l.promo_price)}` : ''})`,
+        variants: [], note: '',
+        subtotal: -Number(l.discount || 0),
+        formatted_subtotal: `-${formatYen(l.discount || 0)}`,
+        formatted_unit: `-${formatYen(l.discount || 0)}`,
+        tax_rate_type: 'reduced', tax_percent: 0,
+      })),
+    ],
+    promo_discount: promoDiscountOf(bill, payment),
+    promo_lines: promoLinesOf(bill, payment),
+    corrected: isCorrectedReceipt(bill, payment),
     subtotal,
     tax_label: 'Pajak konsumsi',
     tax_percent: Number(payment.tax_percent ?? bill.tax_percent ?? 0),
@@ -379,10 +420,10 @@ function bridgeReceiptPayload(bill, payment, paymentTimeLabel, opts) {
     change,
     payment_time_label: String(paymentTimeLabel || printTimeLabel()),
     printed_at_label: printTimeLabel(),
-    note: bill.note || (bill.orders || [])
+    note: [isCorrectedReceipt(bill, payment) ? '【訂正済み】STRUK KOREKSI' : '', bill.note || (bill.orders || [])
       .map((o) => o.note)
       .filter(Boolean)
-      .join('; '),
+      .join('; ')].filter(Boolean).join('; '),
     kick_drawer: kickDrawer,
     cut: true,
     restaurant_phone: receiptContact().phone || '',
@@ -472,10 +513,16 @@ export function printShopReceipt(sale, paymentTimeLabel, opts = {}) {
     tax_amount: sale.tax_amount,
     tax_breakdown: sale.tax_breakdown || [],
     total: sale.total,
+    promo_discount: sale.promo_discount || 0,
+    promo_lines: sale.promo_lines || [],
+    corrected: Boolean(sale.corrected),
     orders: [{ items: sale.items || [] }],
   }
   const payment = {
     payment_id: `toko-${sale.id}`,
+    promo_discount: sale.promo_discount || 0,
+    promo_lines: sale.promo_lines || [],
+    corrected: Boolean(sale.corrected),
     total: sale.total,
     tax_amount: sale.tax_amount,
     tax_breakdown: sale.tax_breakdown || [],
@@ -500,14 +547,20 @@ export function printTabehodaiReceipt(sale, paymentTimeLabel, opts = {}) {
     tax_amount: sale.tax_amount || 0,
     tax_breakdown: sale.tax_breakdown || [],
     total: sale.total,
+    promo_discount: sale.promo_discount || 0,
+    promo_lines: sale.promo_lines || [],
+    corrected: Boolean(sale.corrected),
     note: `MULAI ${fmt(sale.started_at)}|SELESAI ${fmt(sale.ends_at)}`,
     orders: [{ items: [
       { name: `TABEHODAI 90 MENIT @ ${formatYen(sale.price_per_person)}/orang`, qty: sale.people, price_snapshot: sale.price_per_person, subtotal: sale.people * sale.price_per_person, note: '', tax_rate_type: 'standard' },
-      ...(sale.items || []).map((it) => ({ name: it.name, qty: it.qty, price_snapshot: it.price, subtotal: it.subtotal, note: '', tax_rate_type: it.tax_rate_type || 'reduced', tax_percent: it.tax_percent || 0 })),
+      ...(sale.items || []).map((it) => ({ name: it.name, qty: it.qty, price_snapshot: it.price, subtotal: it.subtotal, gross_subtotal: it.gross_subtotal ?? it.subtotal, promo_discount: it.promo_discount || 0, note: '', tax_rate_type: it.tax_rate_type || 'reduced', tax_percent: it.tax_percent || 0 })),
     ] }],
   }
   const payment = {
     payment_id: `tabehodai-${sale.id}`,
+    promo_discount: sale.promo_discount || 0,
+    promo_lines: sale.promo_lines || [],
+    corrected: Boolean(sale.corrected),
     total: sale.total,
     tax_amount: sale.tax_amount || 0,
     tax_breakdown: sale.tax_breakdown || [],

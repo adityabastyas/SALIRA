@@ -28,3 +28,7 @@
   .bill-audit-row--item { align-items: flex-start; }
   .bill-audit-row--item > :last-child { flex: 0 0 auto; font-weight: 800; }
 }
+
+.bill-audit-row--promo { color: #166534; }
+.bill-audit-cancelled { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: #fee2e2; color: #991b1b; font-size: 0.88rem; }
+.bill-audit-corrected { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: #fef3c7; color: #92400e; font-size: 0.88rem; }

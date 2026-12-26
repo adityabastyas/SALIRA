@@ -317,3 +317,55 @@ func EnsureIdempotencyColumns(conn *sql.DB) error {
 	}
 	return nil
 }
+
+// EnsurePromoCancelHistorySchema menjalankan migrasi 011: promo paket
+// generik produk toko + snapshot promo di semua jalur penjualan,
+// promo_discount di pembayaran/penjualan, tabel audit pembatalan
+// tagihan dan koreksi History. Aman dijalankan setiap start.
+//
+// Promo awal Totole Kaldu Jamur dan Royco Bumbu Kuah Bakso
+// (beli 3 = ¥1.000, satuan ¥350) hanya dipasang SEKALI lewat penanda
+// settings, supaya Admin yang kemudian mengubah/mematikan promo itu
+// tidak tertimpa lagi pada start berikutnya.
+func EnsurePromoCancelHistorySchema(conn *sql.DB, migrationSQL string) error {
+	cols := []struct{ table, column, alter string }{
+		{"shop_products", "promo_enabled", "ALTER TABLE shop_products ADD COLUMN promo_enabled INTEGER NOT NULL DEFAULT 0"},
+		{"shop_products", "promo_qty", "ALTER TABLE shop_products ADD COLUMN promo_qty INTEGER NOT NULL DEFAULT 0"},
+		{"shop_products", "promo_price", "ALTER TABLE shop_products ADD COLUMN promo_price INTEGER NOT NULL DEFAULT 0"},
+		{"bill_shop_items", "promo_enabled_snapshot", "ALTER TABLE bill_shop_items ADD COLUMN promo_enabled_snapshot INTEGER NOT NULL DEFAULT 0"},
+		{"bill_shop_items", "promo_qty_snapshot", "ALTER TABLE bill_shop_items ADD COLUMN promo_qty_snapshot INTEGER NOT NULL DEFAULT 0"},
+		{"bill_shop_items", "promo_price_snapshot", "ALTER TABLE bill_shop_items ADD COLUMN promo_price_snapshot INTEGER NOT NULL DEFAULT 0"},
+		{"shop_sale_items", "promo_enabled_snapshot", "ALTER TABLE shop_sale_items ADD COLUMN promo_enabled_snapshot INTEGER NOT NULL DEFAULT 0"},
+		{"shop_sale_items", "promo_qty_snapshot", "ALTER TABLE shop_sale_items ADD COLUMN promo_qty_snapshot INTEGER NOT NULL DEFAULT 0"},
+		{"shop_sale_items", "promo_price_snapshot", "ALTER TABLE shop_sale_items ADD COLUMN promo_price_snapshot INTEGER NOT NULL DEFAULT 0"},
+		{"shop_sale_items", "promo_discount", "ALTER TABLE shop_sale_items ADD COLUMN promo_discount INTEGER NOT NULL DEFAULT 0"},
+		{"shop_sale_items", "gross_subtotal", "ALTER TABLE shop_sale_items ADD COLUMN gross_subtotal INTEGER NOT NULL DEFAULT 0"},
+		{"tabehodai_items", "promo_enabled_snapshot", "ALTER TABLE tabehodai_items ADD COLUMN promo_enabled_snapshot INTEGER NOT NULL DEFAULT 0"},
+		{"tabehodai_items", "promo_qty_snapshot", "ALTER TABLE tabehodai_items ADD COLUMN promo_qty_snapshot INTEGER NOT NULL DEFAULT 0"},
+		{"tabehodai_items", "promo_price_snapshot", "ALTER TABLE tabehodai_items ADD COLUMN promo_price_snapshot INTEGER NOT NULL DEFAULT 0"},
+		{"tabehodai_items", "promo_discount", "ALTER TABLE tabehodai_items ADD COLUMN promo_discount INTEGER NOT NULL DEFAULT 0"},
+		{"tabehodai_items", "gross_subtotal", "ALTER TABLE tabehodai_items ADD COLUMN gross_subtotal INTEGER NOT NULL DEFAULT 0"},
+		{"payments", "promo_discount", "ALTER TABLE payments ADD COLUMN promo_discount INTEGER NOT NULL DEFAULT 0"},
+		{"shop_sales", "promo_discount", "ALTER TABLE shop_sales ADD COLUMN promo_discount INTEGER NOT NULL DEFAULT 0"},
+		{"tabehodai_sales", "promo_discount", "ALTER TABLE tabehodai_sales ADD COLUMN promo_discount INTEGER NOT NULL DEFAULT 0"},
+	}
+	for _, c := range cols {
+		if err := ensureColumn(conn, c.table, c.column, c.alter); err != nil {
+			return err
+		}
+	}
+	if err := Migrate(conn, migrationSQL); err != nil {
+		return err
+	}
+	if GetSetting(conn, "promo_awal_26des", "") == "" {
+		if _, err := conn.Exec(
+			`UPDATE shop_products SET promo_enabled = 1, promo_qty = 3, promo_price = 1000
+			 WHERE name IN ('Totole Kaldu Jamur', 'Royco Bumbu Kuah Bakso')`); err != nil {
+			return err
+		}
+		if err := SetSetting(conn, "promo_awal_26des", "1"); err != nil {
+			return err
+		}
+	}
+	return nil
+}

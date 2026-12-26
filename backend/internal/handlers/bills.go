@@ -13,21 +13,24 @@ import (
 // di meja itu. Inilah yang dibuka kasir lewat scan barcode struk, atau
 // secara manual lewat daftar tagihan / nomor meja kalau kertasnya hilang.
 type Bill struct {
-	TableID      int64            `json:"table_id"`
-	TableNumber  int              `json:"table_number"`
-	BillCode     string           `json:"bill_code"` // kode order terbaru yang belum lunas
-	Orders       []*Order         `json:"orders"`
-	ShopItems    []BillShopItem   `json:"shop_items"`  // barang toko aktif sesi ini (removed ada di corrections/History)
-	Corrections  []BillCorrection `json:"corrections"` // audit Edit Tagihan sesi ini
-	Subtotal     int              `json:"subtotal"`
-	TaxPercent   int              `json:"tax_percent"`
-	TaxEnabled   bool             `json:"tax_enabled"`
-	TaxLabel     string           `json:"tax_label"`
-	TaxAmount    int              `json:"tax_amount"`
-	TaxIncluded  bool             `json:"tax_included"`
-	TaxBreakdown []db.TaxGroup    `json:"tax_breakdown"`
-	Total        int              `json:"total"`
-	Finished     bool             `json:"finished"` // true = meja sudah Selesai, terkunci sampai lunas/dibuka kunci
+	TableID             int64            `json:"table_id"`
+	TableNumber         int              `json:"table_number"`
+	BillCode            string           `json:"bill_code"` // kode order terbaru yang belum lunas
+	Orders              []*Order         `json:"orders"`
+	ShopItems           []BillShopItem   `json:"shop_items"`  // barang toko aktif sesi ini (removed ada di corrections/History)
+	Corrections         []BillCorrection `json:"corrections"` // audit Edit Tagihan sesi ini
+	Subtotal            int              `json:"subtotal"`    // efektif sesudah promo
+	SubtotalBeforePromo int              `json:"subtotal_before_promo"`
+	PromoDiscount       int              `json:"promo_discount"`
+	PromoLines          []PromoLine      `json:"promo_lines"`
+	TaxPercent          int              `json:"tax_percent"`
+	TaxEnabled          bool             `json:"tax_enabled"`
+	TaxLabel            string           `json:"tax_label"`
+	TaxAmount           int              `json:"tax_amount"`
+	TaxIncluded         bool             `json:"tax_included"`
+	TaxBreakdown        []db.TaxGroup    `json:"tax_breakdown"`
+	Total               int              `json:"total"`
+	Finished            bool             `json:"finished"` // true = meja sudah Selesai, terkunci sampai lunas/dibuka kunci
 }
 
 // computeBill menghitung tagihan meja dari order yang belum lunas
@@ -69,7 +72,7 @@ func (s *Server) computeBillQ(q queryer, tableID int64) (*Bill, error) {
 	rows.Close()
 	bill := &Bill{
 		TableID: tableID, TableNumber: tableNumber, Orders: []*Order{},
-		ShopItems: []BillShopItem{}, Corrections: []BillCorrection{},
+		ShopItems: []BillShopItem{}, Corrections: []BillCorrection{}, PromoLines: []PromoLine{},
 		Finished: finished == 1, TaxLabel: "Pajak konsumsi",
 	}
 	if session.String != "" {
@@ -138,16 +141,49 @@ func (s *Server) computeBillQ(q queryer, tableID int64) (*Bill, error) {
 	shopGroups := map[shopGroupKey]int{}
 	shopGroupOrder := []shopGroupKey{}
 	activeShopItems := 0
+	// Promo dihitung atas TOTAL qty produk yang sama di tagihan ini,
+	// bukan per baris tambah: tambah 2 lalu 1 tetap dapat paket 3.
+	// Produk berbeda tidak pernah digabung untuk promo. Snapshot
+	// harga/promo/pajak yang berbeda diperlakukan kelompok sendiri.
+	type promoKey struct {
+		productID   int64
+		price       int
+		enabled     bool
+		promoQty    int
+		promoPrice  int
+		rateType    string
+		percent     int
+		taxEnabled  bool
+		taxIncluded bool
+	}
+	promoQtyByKey := map[promoKey]int{}
+	promoNameByKey := map[promoKey]string{}
+	promoOrder := []promoKey{}
 	for _, it := range bill.ShopItems {
 		if it.Status != "active" {
 			continue
 		}
 		activeShopItems++
-		key := shopGroupKey{it.TaxRateType, it.TaxPercent, it.TaxEnabled, it.TaxIncluded}
+		pk := promoKey{it.ProductID, it.Price, it.PromoEnabled, it.PromoQty, it.PromoPrice,
+			it.TaxRateType, it.TaxPercent, it.TaxEnabled, it.TaxIncluded}
+		if _, ok := promoQtyByKey[pk]; !ok {
+			promoOrder = append(promoOrder, pk)
+			promoNameByKey[pk] = it.Name
+		}
+		promoQtyByKey[pk] += it.Qty
+	}
+	for _, pk := range promoOrder {
+		qty := promoQtyByKey[pk]
+		line := promoLine(pk.productID, promoNameByKey[pk], qty, pk.price, pk.enabled, pk.promoQty, pk.promoPrice)
+		if line.Discount > 0 {
+			bill.PromoLines = append(bill.PromoLines, line)
+			bill.PromoDiscount += line.Discount
+		}
+		key := shopGroupKey{pk.rateType, pk.percent, pk.taxEnabled, pk.taxIncluded}
 		if _, ok := shopGroups[key]; !ok {
 			shopGroupOrder = append(shopGroupOrder, key)
 		}
-		shopGroups[key] += it.Subtotal
+		shopGroups[key] += line.Effective
 	}
 	for _, key := range shopGroupOrder {
 		subtotal := shopGroups[key]
@@ -174,6 +210,7 @@ func (s *Server) computeBillQ(q queryer, tableID int64) (*Bill, error) {
 	if len(bill.Orders) == 0 && activeShopItems == 0 {
 		return nil, sql.ErrNoRows
 	}
+	bill.SubtotalBeforePromo = bill.Subtotal + bill.PromoDiscount
 	bill.TaxIncluded = anyTax && allIncluded
 	bill.TaxBreakdown = []db.TaxGroup{}
 	for _, want := range []string{"standard", "reduced"} {
@@ -284,23 +321,24 @@ func (s *Server) paymentPayloadByKey(key, hash string) (map[string]any, bool, bo
 func (s *Server) paymentPayloadByID(paymentID int64, duplicate bool) (map[string]any, error) {
 	var tableID int64
 	var tableNumber, subtotal, taxAmount, total, amountPaid, change int
-	var taxPercent, taxEnabledInt, taxIncludedInt int
+	var taxPercent, taxEnabledInt, taxIncludedInt, promoDiscount int
 	var billCode, taxNote, breakdownRaw, createdAt string
 	err := s.DB.QueryRow(
 		`SELECT o.table_id, t.number, o.bill_code, p.subtotal, p.tax_amount, p.total,
 			p.amount_paid, p.change_amount, p.tax_percent_used, p.tax_enabled,
-			p.tax_included, p.tax_note, p.tax_breakdown_json, p.created_at
+			p.tax_included, p.tax_note, p.tax_breakdown_json, p.created_at, p.promo_discount
 		 FROM payments p
 		 JOIN orders o ON o.id = p.order_id
 		 JOIN tables t ON t.id = o.table_id
 		 WHERE p.id = ?`, paymentID).
 		Scan(&tableID, &tableNumber, &billCode, &subtotal, &taxAmount, &total,
 			&amountPaid, &change, &taxPercent, &taxEnabledInt, &taxIncludedInt,
-			&taxNote, &breakdownRaw, &createdAt)
+			&taxNote, &breakdownRaw, &createdAt, &promoDiscount)
 	if err != nil {
 		return nil, err
 	}
 	shopItems := loadBillShopItemsQ(s.DB, " WHERE b.payment_id = ? AND b.status = 'paid'", paymentID)
+	promoLines := promoLinesFromBillShopItems(shopItems)
 	corrections := loadBillCorrectionsQ(s.DB, " WHERE payment_id = ?", paymentID)
 	orders := []*Order{}
 	// Order lunas menunjuk payment-nya (orders.payment_id).
@@ -331,8 +369,10 @@ func (s *Server) paymentPayloadByID(paymentID int64, duplicate bool) (map[string
 	}
 	return map[string]any{
 		"payment_id": paymentID, "table_id": tableID, "table_number": tableNumber,
-		"bill_code": billCode, "subtotal": subtotal, "tax_amount": taxAmount,
-		"total": total, "amount_paid": amountPaid, "change": change,
+		"bill_code": billCode, "subtotal": subtotal,
+		"subtotal_before_promo": subtotal + promoDiscount, "promo_discount": promoDiscount, "promo_lines": promoLines,
+		"tax_amount": taxAmount,
+		"total":      total, "amount_paid": amountPaid, "change": change,
 		"tax_percent": taxPercent, "tax_enabled": taxEnabledInt == 1,
 		"tax_included":  taxIncludedInt == 1 || (taxAmount > 0 && total == subtotal),
 		"tax_breakdown": parseBreakdown(breakdownRaw), "tax_note": taxNote,
@@ -501,11 +541,11 @@ func (s *Server) payBill(w http.ResponseWriter, r *http.Request, tableID int64, 
 	// Satu baris payment untuk tagihan ini (order_id = order terbaru).
 	latestOrderID := bill.Orders[len(bill.Orders)-1].ID
 	res, err := tx.Exec(
-		`INSERT INTO payments(order_id, method, subtotal, tax_amount, total, amount_paid, change_amount, cashier_id, tax_percent_used, tax_note, created_at, tax_breakdown_json, tax_included, tax_enabled, idempotency_key, idempotency_hash)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO payments(order_id, method, subtotal, tax_amount, total, amount_paid, change_amount, cashier_id, tax_percent_used, tax_note, created_at, tax_breakdown_json, tax_included, tax_enabled, idempotency_key, idempotency_hash, promo_discount)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		latestOrderID, method, bill.Subtotal, taxAmount, total, body.AmountPaid, change,
 		currentUser(r).ID, taxPercent, taxNote, now, breakdownJSON(bill.TaxBreakdown),
-		boolInt(bill.TaxIncluded), boolInt(taxEnabled), nullStr(body.IdemKey), hash)
+		boolInt(bill.TaxIncluded), boolInt(taxEnabled), nullStr(body.IdemKey), hash, bill.PromoDiscount)
 	if err != nil {
 		if body.IdemKey != "" && isUniqueErr(err) {
 			_ = tx.Rollback()
@@ -580,8 +620,10 @@ func (s *Server) payBill(w http.ResponseWriter, r *http.Request, tableID int64, 
 	}
 	payload := map[string]any{
 		"payment_id": paymentID, "table_id": tableID, "table_number": bill.TableNumber,
-		"bill_code": bill.BillCode, "subtotal": bill.Subtotal, "tax_amount": taxAmount,
-		"total": total, "amount_paid": body.AmountPaid, "change": change,
+		"bill_code": bill.BillCode, "subtotal": bill.Subtotal,
+		"subtotal_before_promo": bill.SubtotalBeforePromo, "promo_discount": bill.PromoDiscount, "promo_lines": bill.PromoLines,
+		"tax_amount": taxAmount,
+		"total":      total, "amount_paid": body.AmountPaid, "change": change,
 		"tax_percent": taxPercent, "tax_enabled": taxEnabled, "tax_included": bill.TaxIncluded,
 		"tax_breakdown": bill.TaxBreakdown, "tax_note": taxNote,
 		"orders": bill.Orders, "shop_items": paidShopItems, "corrections": bill.Corrections,
@@ -636,23 +678,26 @@ func (s *Server) PayByOrder(w http.ResponseWriter, r *http.Request) {
 // --- History ---
 
 type HistoryRow struct {
-	PaymentID    int64         `json:"payment_id"`
-	BillCode     string        `json:"bill_code"`
-	TableNumber  int           `json:"table_number"`
-	Subtotal     int           `json:"subtotal"`
-	TaxAmount    int           `json:"tax_amount"`
-	TaxPercent   int           `json:"tax_percent"`
-	TaxIncluded  bool          `json:"tax_included"`
-	TaxEnabled   bool          `json:"tax_enabled"`
-	TaxBreakdown []db.TaxGroup `json:"tax_breakdown"`
-	Total        int           `json:"total"`
-	AmountPaid   int           `json:"amount_paid"`
-	ChangeAmount int           `json:"change_amount"`
-	Method       string        `json:"method"`
-	Cashier      string        `json:"cashier"`
-	TaxNote      string        `json:"tax_note"`
-	CreatedAt    string        `json:"created_at"`
-	Source       string        `json:"source"` // restoran | toko
+	PaymentID       int64         `json:"payment_id"`
+	BillCode        string        `json:"bill_code"`
+	TableNumber     int           `json:"table_number"`
+	Subtotal        int           `json:"subtotal"`
+	TaxAmount       int           `json:"tax_amount"`
+	TaxPercent      int           `json:"tax_percent"`
+	TaxIncluded     bool          `json:"tax_included"`
+	TaxEnabled      bool          `json:"tax_enabled"`
+	TaxBreakdown    []db.TaxGroup `json:"tax_breakdown"`
+	Total           int           `json:"total"`
+	AmountPaid      int           `json:"amount_paid"`
+	ChangeAmount    int           `json:"change_amount"`
+	Method          string        `json:"method"`
+	Cashier         string        `json:"cashier"`
+	TaxNote         string        `json:"tax_note"`
+	CreatedAt       string        `json:"created_at"`
+	Source          string        `json:"source"` // restoran | toko | tabehodai | batal
+	PromoDiscount   int           `json:"promo_discount"`
+	Corrected       bool          `json:"corrected"`
+	CorrectionCount int           `json:"correction_count"`
 }
 
 // GET /api/history?table=&from=&to= — kasir/admin.
@@ -666,12 +711,16 @@ func (s *Server) History(w http.ResponseWriter, r *http.Request) {
 	// hapus history hanya berlaku untuk baris restoran.
 	restWhere := " WHERE 1=1"
 	shopWhere := " WHERE 1=1"
+	cancelWhere := " WHERE 1=1"
 	args := []any{}
 	shopArgs := []any{}
+	cancelArgs := []any{}
 	if q.Get("table") != "" {
 		restWhere += " AND t.number = ?"
 		args = append(args, q.Get("table"))
 		shopWhere += " AND 1=0" // filter meja hanya restoran
+		cancelWhere += " AND c.table_number = ?"
+		cancelArgs = append(cancelArgs, q.Get("table"))
 	}
 	if q.Get("from") != "" {
 		if _, err := time.Parse("2006-01-02", q.Get("from")); err == nil {
@@ -679,6 +728,8 @@ func (s *Server) History(w http.ResponseWriter, r *http.Request) {
 			args = append(args, q.Get("from"))
 			shopWhere += " AND substr(datetime(s.created_at, '+9 hours'), 1, 10) >= ?"
 			shopArgs = append(shopArgs, q.Get("from"))
+			cancelWhere += " AND substr(datetime(c.created_at, '+9 hours'), 1, 10) >= ?"
+			cancelArgs = append(cancelArgs, q.Get("from"))
 		}
 	}
 	if q.Get("to") != "" {
@@ -687,30 +738,37 @@ func (s *Server) History(w http.ResponseWriter, r *http.Request) {
 			args = append(args, q.Get("to"))
 			shopWhere += " AND substr(datetime(s.created_at, '+9 hours'), 1, 10) <= ?"
 			shopArgs = append(shopArgs, q.Get("to"))
+			cancelWhere += " AND substr(datetime(c.created_at, '+9 hours'), 1, 10) <= ?"
+			cancelArgs = append(cancelArgs, q.Get("to"))
 		}
 	}
 	shopWhereH := strings.ReplaceAll(shopWhere, "s.created_at", "h.created_at")
 	query := `SELECT * FROM (
 		SELECT p.id AS pid, o.bill_code AS code, t.number AS tbl, p.subtotal, p.tax_amount,
 			p.tax_percent_used, p.total, p.amount_paid, p.change_amount, p.method,
-			p.tax_breakdown_json, p.tax_included, p.tax_enabled, u.username, p.tax_note, p.created_at, 'restoran' AS source
+			p.tax_breakdown_json, p.tax_included, p.tax_enabled, u.username, p.tax_note, p.created_at, 'restoran' AS source, p.promo_discount, (SELECT COUNT(*) FROM history_corrections hc WHERE hc.history_id = p.id)
 		FROM payments p
 		JOIN orders o ON o.id = p.order_id
 		JOIN tables t ON t.id = o.table_id
 		LEFT JOIN users u ON u.id = p.cashier_id` + restWhere + `
 		UNION ALL
 		SELECT -s.id, s.code, 0, s.subtotal, s.tax_amount, s.tax_percent, s.total,
-			s.amount_paid, s.change_amount, 'tunai', s.tax_breakdown_json, s.tax_included, s.tax_enabled, u.username, '', s.created_at, 'toko'
+			s.amount_paid, s.change_amount, 'tunai', s.tax_breakdown_json, s.tax_included, s.tax_enabled, u.username, '', s.created_at, 'toko', s.promo_discount, (SELECT COUNT(*) FROM history_corrections hc WHERE hc.history_id = -s.id)
 		FROM shop_sales s
 		LEFT JOIN users u ON u.id = s.cashier_id` + shopWhere + `
 		UNION ALL
 		SELECT -1000000 - h.id, h.code, 0, h.subtotal, h.tax_amount, h.tax_percent, h.total,
-			h.amount_paid, h.change_amount, 'tunai', h.tax_breakdown_json, h.tax_included, h.tax_enabled, u.username, '', h.created_at, 'tabehodai'
+			h.amount_paid, h.change_amount, 'tunai', h.tax_breakdown_json, h.tax_included, h.tax_enabled, u.username, '', h.created_at, 'tabehodai', h.promo_discount, (SELECT COUNT(*) FROM history_corrections hc WHERE hc.history_id = -1000000 - h.id)
 		FROM tabehodai_sales h
 		LEFT JOIN users u ON u.id = h.cashier_id` + shopWhereH + `
+		UNION ALL
+		SELECT -2000000 - c.id, c.bill_code, c.table_number, 0, 0, 0, 0,
+			0, 0, 'batal', '[]', 0, 0, c.actor_username, c.reason, c.created_at, 'batal', 0, 0
+		FROM bill_cancellations c` + cancelWhere + `
 	)`
 	args = append(args, shopArgs...)
 	args = append(args, shopArgs...)
+	args = append(args, cancelArgs...)
 	// Batas sederhana supaya history tidak mengirim ribuan baris sekaligus.
 	limit := queryInt(r, "limit", 100)
 	if limit < 1 || limit > 500 {
@@ -732,10 +790,11 @@ func (s *Server) History(w http.ResponseWriter, r *http.Request) {
 		var breakdownRaw string
 		var taxIncludedInt, taxEnabledInt int
 		if err := rows.Scan(&h.PaymentID, &h.BillCode, &h.TableNumber, &h.Subtotal, &h.TaxAmount,
-			&h.TaxPercent, &h.Total, &h.AmountPaid, &h.ChangeAmount, &h.Method, &breakdownRaw, &taxIncludedInt, &taxEnabledInt, &cashier, &h.TaxNote, &h.CreatedAt, &h.Source); err != nil {
+			&h.TaxPercent, &h.Total, &h.AmountPaid, &h.ChangeAmount, &h.Method, &breakdownRaw, &taxIncludedInt, &taxEnabledInt, &cashier, &h.TaxNote, &h.CreatedAt, &h.Source, &h.PromoDiscount, &h.CorrectionCount); err != nil {
 			continue
 		}
 		h.Cashier = cashier.String
+		h.Corrected = h.CorrectionCount > 0
 		h.TaxIncluded = taxIncludedInt == 1 || (h.TaxAmount > 0 && h.Total == h.Subtotal)
 		h.TaxEnabled = taxEnabledInt == 1 && h.TaxAmount > 0
 		h.TaxBreakdown = parseBreakdown(breakdownRaw)
@@ -755,6 +814,10 @@ func (s *Server) DeleteHistoryItem(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "id history tidak valid")
+		return
+	}
+	if id <= -2000000 {
+		writeError(w, http.StatusConflict, "audit tagihan dibatalkan tidak bisa dihapus dari History")
 		return
 	}
 	// payment_id negatif = penjualan toko (-id) atau tabehodai
@@ -831,6 +894,9 @@ func (s *Server) DeleteHistoryRange(w http.ResponseWriter, r *http.Request) {
 		var rowTotal int
 		var err error
 		switch {
+		case id <= -2000000:
+			// Audit pembatalan tidak ikut terhapus massal.
+			continue
 		case id <= -1000000:
 			saleID := -1000000 - id
 			err = tx.QueryRow("SELECT total FROM tabehodai_sales WHERE id = ?", saleID).Scan(&rowTotal)
@@ -903,25 +969,39 @@ func (s *Server) HistoryDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type item struct {
-		ID          int64  `json:"id"`
-		Source      string `json:"source"` // menu | toko | tabehodai
-		OrderID     int64  `json:"order_id,omitempty"`
-		MenuID      int64  `json:"menu_id,omitempty"`
-		ProductID   int64  `json:"product_id,omitempty"`
-		Name        string `json:"name"`
-		Qty         int    `json:"qty"`
-		Price       int    `json:"price"`
-		Subtotal    int    `json:"subtotal"`
-		Note        string `json:"note"`
-		TaxRateType string `json:"tax_rate_type"`
-		TaxPercent  int    `json:"tax_percent"`
-		LineStatus  string `json:"line_status"` // active | voided (menu)
-		Status      string `json:"status"`      // active | voided | paid | removed
+		ID            int64  `json:"id"`
+		Source        string `json:"source"` // menu | toko | tabehodai
+		OrderID       int64  `json:"order_id,omitempty"`
+		MenuID        int64  `json:"menu_id,omitempty"`
+		ProductID     int64  `json:"product_id,omitempty"`
+		Name          string `json:"name"`
+		Qty           int    `json:"qty"`
+		Price         int    `json:"price"`
+		Subtotal      int    `json:"subtotal"`
+		Note          string `json:"note"`
+		TaxRateType   string `json:"tax_rate_type"`
+		TaxPercent    int    `json:"tax_percent"`
+		LineStatus    string `json:"line_status"` // active | voided (menu)
+		Status        string `json:"status"`      // active | voided | paid | removed
+		GrossSubtotal int    `json:"gross_subtotal"`
+		PromoEnabled  bool   `json:"promo_enabled"`
+		PromoQty      int    `json:"promo_qty"`
+		PromoPrice    int    `json:"promo_price"`
+		PromoDiscount int    `json:"promo_discount"`
 	}
 	items := []item{}
 	shopItems := []BillShopItem{}
 	corrections := []BillCorrection{}
-	if id <= -1000000 {
+	var cancellation any
+	if id <= -2000000 {
+		detail, err := s.cancelledBillDetail(-2000000 - id)
+		if err != nil {
+			writeError(w, http.StatusNotFound, "history tidak ditemukan")
+			return
+		}
+		writeJSON(w, http.StatusOK, detail)
+		return
+	} else if id <= -1000000 {
 		saleID := -1000000 - id
 		var people, price int
 		if err := s.DB.QueryRow("SELECT people, price_per_person FROM tabehodai_sales WHERE id = ?", saleID).Scan(&people, &price); err != nil {
@@ -929,21 +1009,26 @@ func (s *Server) HistoryDetail(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		items = append(items, item{Source: "tabehodai", Name: "Tabehodai 90 menit", Qty: people, Price: price, Subtotal: people * price, TaxRateType: "standard", LineStatus: "active", Status: "active"})
-		rs, err := s.DB.Query("SELECT id, name, qty, price, subtotal, tax_rate_type, tax_percent_snapshot FROM tabehodai_items WHERE sale_id = ? ORDER BY id", saleID)
+		rs, err := s.DB.Query("SELECT id, COALESCE(product_id,0), name, qty, price, subtotal, gross_subtotal, promo_enabled_snapshot, promo_qty_snapshot, promo_price_snapshot, promo_discount, tax_rate_type, tax_percent_snapshot FROM tabehodai_items WHERE sale_id = ? ORDER BY id", saleID)
 		if err == nil {
 			defer rs.Close()
 			for rs.Next() {
 				var it item
+				var promoEnabled int
 				it.Source = "toko"
 				it.LineStatus = "active"
 				it.Status = "active"
-				if rs.Scan(&it.ID, &it.Name, &it.Qty, &it.Price, &it.Subtotal, &it.TaxRateType, &it.TaxPercent) == nil {
+				if rs.Scan(&it.ID, &it.ProductID, &it.Name, &it.Qty, &it.Price, &it.Subtotal, &it.GrossSubtotal, &promoEnabled, &it.PromoQty, &it.PromoPrice, &it.PromoDiscount, &it.TaxRateType, &it.TaxPercent) == nil {
+					it.PromoEnabled = promoEnabled == 1
+					if it.GrossSubtotal == 0 {
+						it.GrossSubtotal = it.Subtotal + it.PromoDiscount
+					}
 					items = append(items, it)
 				}
 			}
 		}
 	} else if id < 0 {
-		rs, err := s.DB.Query("SELECT id, product_id, name_snapshot, qty, price_snapshot, subtotal, tax_rate_type, tax_percent_snapshot FROM shop_sale_items WHERE sale_id = ? ORDER BY id", -id)
+		rs, err := s.DB.Query("SELECT id, product_id, name_snapshot, qty, price_snapshot, subtotal, gross_subtotal, promo_enabled_snapshot, promo_qty_snapshot, promo_price_snapshot, promo_discount, tax_rate_type, tax_percent_snapshot FROM shop_sale_items WHERE sale_id = ? ORDER BY id", -id)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "gagal membaca detail")
 			return
@@ -951,10 +1036,15 @@ func (s *Server) HistoryDetail(w http.ResponseWriter, r *http.Request) {
 		defer rs.Close()
 		for rs.Next() {
 			var it item
+			var promoEnabled int
 			it.Source = "toko"
 			it.LineStatus = "active"
 			it.Status = "paid"
-			if rs.Scan(&it.ID, &it.ProductID, &it.Name, &it.Qty, &it.Price, &it.Subtotal, &it.TaxRateType, &it.TaxPercent) == nil {
+			if rs.Scan(&it.ID, &it.ProductID, &it.Name, &it.Qty, &it.Price, &it.Subtotal, &it.GrossSubtotal, &promoEnabled, &it.PromoQty, &it.PromoPrice, &it.PromoDiscount, &it.TaxRateType, &it.TaxPercent) == nil {
+				it.PromoEnabled = promoEnabled == 1
+				if it.GrossSubtotal == 0 {
+					it.GrossSubtotal = it.Subtotal + it.PromoDiscount
+				}
 				items = append(items, it)
 			}
 		}
@@ -1009,7 +1099,8 @@ func (s *Server) HistoryDetail(w http.ResponseWriter, r *http.Request) {
 				ID: si.ID, Source: "toko", ProductID: si.ProductID, Name: si.Name,
 				Qty: si.Qty, Price: si.Price, Subtotal: si.Subtotal,
 				TaxRateType: si.TaxRateType, TaxPercent: si.TaxPercent,
-				LineStatus: si.Status, Status: si.Status,
+				LineStatus: si.Status, Status: si.Status, GrossSubtotal: si.Subtotal,
+				PromoEnabled: si.PromoEnabled, PromoQty: si.PromoQty, PromoPrice: si.PromoPrice,
 			})
 		}
 		corrections = loadBillCorrectionsQ(s.DB, " WHERE payment_id = ?", id)
@@ -1018,8 +1109,33 @@ func (s *Server) HistoryDetail(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	historyCorrections := loadHistoryCorrectionsQ(s.DB, id)
+	promoDiscount := 0
+	for _, it := range items {
+		if it.Status == "paid" || it.Status == "active" {
+			promoDiscount += it.PromoDiscount
+		}
+	}
+	// Barang toko gabungan meja: diskon promo agregat per produk.
+	promoLines := []PromoLine{}
+	if id > 0 {
+		paidShop := []BillShopItem{}
+		for _, si := range shopItems {
+			if si.Status == "paid" {
+				paidShop = append(paidShop, si)
+			}
+		}
+		promoLines = promoLinesFromBillShopItems(paidShop)
+		for _, line := range promoLines {
+			promoDiscount += line.Discount
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"payment_id": id, "items": items,
 		"shop_items": shopItems, "corrections": corrections,
+		"history_corrections": historyCorrections,
+		"corrected":           len(historyCorrections) > 0,
+		"promo_discount":      promoDiscount, "promo_lines": promoLines,
+		"cancellation": cancellation,
 	})
 }

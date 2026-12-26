@@ -51,6 +51,9 @@ type BillShopItem struct {
 	TaxPercent        int     `json:"tax_percent"`
 	TaxEnabled        bool    `json:"tax_enabled"`
 	TaxIncluded       bool    `json:"tax_included"`
+	PromoEnabled      bool    `json:"promo_enabled"`
+	PromoQty          int     `json:"promo_qty"`
+	PromoPrice        int     `json:"promo_price"`
 	Status            string  `json:"status"` // active | removed | paid
 	AddedBy           *int64  `json:"added_by"`
 	AddedByUsername   string  `json:"added_by_username"`
@@ -118,6 +121,7 @@ type txQueryer interface {
 
 const billShopItemCols = `b.id, b.table_id, b.product_id, b.name_snapshot, b.price_snapshot,
 	b.qty, b.subtotal, b.tax_rate_type, b.tax_percent_snapshot, b.tax_enabled, b.tax_included,
+	b.promo_enabled_snapshot, b.promo_qty_snapshot, b.promo_price_snapshot,
 	b.status, b.added_by, COALESCE(au.username, ''), b.removed_by, COALESCE(ru.username, ''),
 	b.removed_at, b.remove_reason, b.payment_id, b.created_at, b.paid_at`
 
@@ -129,15 +133,17 @@ func scanBillShopItems(rows *sql.Rows) []BillShopItem {
 	items := []BillShopItem{}
 	for rows.Next() {
 		var it BillShopItem
-		var enabled, included int
+		var enabled, included, promoEnabled int
 		if err := rows.Scan(&it.ID, &it.TableID, &it.ProductID, &it.Name, &it.Price,
 			&it.Qty, &it.Subtotal, &it.TaxRateType, &it.TaxPercent, &enabled, &included,
+			&promoEnabled, &it.PromoQty, &it.PromoPrice,
 			&it.Status, &it.AddedBy, &it.AddedByUsername, &it.RemovedBy, &it.RemovedByUsername,
 			&it.RemovedAt, &it.RemoveReason, &it.PaymentID, &it.CreatedAt, &it.PaidAt); err != nil {
 			continue
 		}
 		it.TaxEnabled = enabled == 1
 		it.TaxIncluded = included == 1
+		it.PromoEnabled = promoEnabled == 1
 		items = append(items, it)
 	}
 	return items
@@ -981,14 +987,17 @@ func (s *Server) addBillShopItem(w http.ResponseWriter, r *http.Request, tableID
 			rowBefore := totalsOf(before)
 			for _, line := range lines {
 				var product struct {
-					name     string
-					price    int
-					stock    int
-					active   int
-					rateType string
+					name         string
+					price        int
+					stock        int
+					active       int
+					rateType     string
+					promoEnabled int
+					promoQty     int
+					promoPrice   int
 				}
-				err := tx.QueryRow("SELECT name, price, stock, is_active, tax_rate_type FROM shop_products WHERE id = ?", line.ProductID).
-					Scan(&product.name, &product.price, &product.stock, &product.active, &product.rateType)
+				err := tx.QueryRow("SELECT name, price, stock, is_active, tax_rate_type, promo_enabled, promo_qty, promo_price FROM shop_products WHERE id = ?", line.ProductID).
+					Scan(&product.name, &product.price, &product.stock, &product.active, &product.rateType, &product.promoEnabled, &product.promoQty, &product.promoPrice)
 				if err == sql.ErrNoRows {
 					return nil, badRequest("produk toko tidak ditemukan")
 				}
@@ -1021,11 +1030,13 @@ func (s *Server) addBillShopItem(w http.ResponseWriter, r *http.Request, tableID
 				res, err := tx.Exec(
 					`INSERT INTO bill_shop_items(table_id, bill_session_id, product_id, name_snapshot,
 						price_snapshot, qty, subtotal, tax_rate_type, tax_percent_snapshot,
-						tax_enabled, tax_included, status, added_by, created_at)
-					 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+						tax_enabled, tax_included, promo_enabled_snapshot, promo_qty_snapshot,
+						promo_price_snapshot, status, added_by, created_at)
+					 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
 					tableID, session, line.ProductID, product.name, product.price, line.Qty,
 					subtotal, product.rateType, percent, boolInt(latest.TaxEnabled),
-					boolInt(latest.TaxIncluded), actor.ID, nowStr())
+					boolInt(latest.TaxIncluded), product.promoEnabled, product.promoQty,
+					product.promoPrice, actor.ID, nowStr())
 				if err != nil {
 					return nil, err
 				}

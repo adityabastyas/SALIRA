@@ -64,6 +64,12 @@ func setupBillEditTest(t *testing.T) *billEditFixture {
 			t.Fatalf("EnsureBillEditSchema ke-%d: %v", i+1, err)
 		}
 	}
+	// Migrasi 011 juga aman berulang dan memasang promo awal sekali.
+	for i := 0; i < 2; i++ {
+		if err := db.EnsurePromoCancelHistorySchema(conn, migrate("011_promo_batal_edit_history.sql")); err != nil {
+			t.Fatalf("EnsurePromoCancelHistorySchema ke-%d: %v", i+1, err)
+		}
+	}
 	if err := db.Seed(conn); err != nil {
 		t.Fatal(err)
 	}
