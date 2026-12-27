@@ -71,6 +71,25 @@ object EscPos {
         return lines
     }
 
+    // Bungkus menurut lebar tampil: kanji/kana selebar 2 kolom,
+    // ASCII 1 kolom. Untuk nama perusahaan penerima yang panjang
+    // supaya tidak kepotong tepi kertas.
+    private fun wrapDisplay(text: String, width: Int): List<String> {
+        val lines = mutableListOf<String>()
+        var current = ""
+        var currentWidth = 0
+        for (ch in text) {
+            val w = if (ch.code > 0xFF) 2 else 1
+            if (currentWidth + w > width && current.isNotEmpty()) {
+                lines.add(current.trimEnd()); current = ""; currentWidth = 0
+            }
+            if (current.isEmpty() && ch == ' ') continue
+            current += ch; currentWidth += w
+        }
+        if (current.isNotBlank() || lines.isEmpty()) lines.add(current.trimEnd())
+        return lines
+    }
+
     private fun leftRight(left: String, right: String): String {
         val r = right.take(COLS)
         val l = left.take((COLS - r.length).coerceAtLeast(0))
@@ -158,7 +177,7 @@ object EscPos {
     fun renderTest(): ByteArray {
         val b = Builder()
         b.raw(0x1B, 0x40); b.raw(0x1B, 0x52, 8)
-        b.align(1); b.bold(true); b.text("TES CETAK v15"); b.bold(false); b.align(0)
+        b.align(1); b.bold(true); b.text("TES CETAK v${BuildConfig.VERSION_NAME}"); b.bold(false); b.align(0)
         val sample = "\u5408\u8A08 \u00A51.100 \u3054\u6765\u5E97\u3042\u308A\u304C\u3068\u3046"
         b.jp(sample)
         b.text("-".repeat(COLS))
@@ -196,9 +215,27 @@ object EscPos {
                 if (line.any { it.code > 0xFF }) b.jp(line) else b.text(line)
             }
             if (payload.restaurantPhone.isNotBlank()) b.text("TEL " + payload.restaurantPhone)
+            // Nama perusahaan penerbit invoice, kecil di bawah TEL
+            // dan tepat di atas nomor T (keputusan Aditya
+            // 2026-12-28). Jalur bitmap karena ada kanji 株式会社;
+            // ukuran normal, bukan doubleSize.
+            b.jp("SPIRIT BARU INTERNATIONAL株式会社")
             // Nomor registrasi invoice pajak Jepang (keputusan
-            // Aditya 2026-12-22; nama perusahaan tidak dicetak).
+            // Aditya 2026-12-22).
             b.jp("登録番号 T3011101073617")
+            // Struk perusahaan: nama penerima + 御中 dan
+            // 但し、飲食代として (keputusan Aditya 2026-12-27).
+            // Nama dibersihkan dari karakter kontrol oleh sanitize
+            // di jp(), jadi tidak bisa jadi perintah printer.
+            val company = sanitize(payload.companyName).trim()
+            if (company.isNotBlank()) {
+                b.text("-".repeat(COLS))
+                b.align(0); b.bold(true)
+                for (line in wrapDisplay("$company 御中", COLS)) b.jp(line)
+                b.bold(false)
+                b.jp("但し、飲食代として")
+                b.align(1)
+            }
         }
         if (payload.tableNumber > 0 && payload.kind == "receipt") {
             b.jp("${payload.tableNumber}番テーブル ${payload.billCode}")

@@ -261,11 +261,11 @@ export function printReceiptViaBrowser(bill, payment, paymentTimeLabel, opts = {
   const companyName = cleanCompanyName(opts.companyName)
   const body = `
     <h1>Cafe SALIRA</h1>
-    <p class="center" style="font-size:10px;margin:0 0 4px">SPIRIT BARU INTERNATIONAL株式会社</p>
     <p class="center">Indonesia Restaurant &amp; Halal Food</p>
     <p class="center">インドネシア料理・ハラルフード</p>
     ${receiptContact().address ? `<p class="center">${escapeHtml(receiptContact().address)}</p>` : ''}
     ${receiptContact().phone ? `<p class="center">TEL ${escapeHtml(receiptContact().phone)}</p>` : ''}
+    <p class="center" style="font-size:10px;margin:0 0 4px">SPIRIT BARU INTERNATIONAL株式会社</p>
     <p class="center">登録番号 T3011101073617</p>
     ${companyName ? `<hr><p><strong>${escapeHtml(companyName)} 御中</strong></p><p>但し、飲食代として</p>` : ''}
     ${isCorrectedReceipt(bill, payment) ? '<p class="center"><strong>【訂正済み】STRUK KOREKSI</strong></p>' : ''}

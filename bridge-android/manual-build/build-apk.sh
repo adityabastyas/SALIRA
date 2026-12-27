@@ -52,7 +52,7 @@ sed 's|<manifest |<manifest package="id.salira.bridge" |' \
   -o "$BUILD_DIR/app-unaligned.apk" \
   --manifest "$BUILD_DIR/AndroidManifest.xml" \
   --min-sdk-version 26 --target-sdk-version 34 \
-  --version-code 15 --version-name "1.5.0" \
+  --version-code 19 --version-name "1.9.0" \
   -I "$ANDROID_JAR" \
   --auto-add-overlay \
   "$BUILD_DIR/compiled.zip"
