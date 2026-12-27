@@ -98,6 +98,12 @@ function promoDiscountOf(bill, payment) {
     promoLinesOf(bill, payment).reduce((n, l) => n + Number(l.discount || 0), 0))
 }
 
+// Nama perusahaan penerima struk perusahaan: karakter kontrol
+// dibuang supaya tidak bisa menyelipkan perintah printer.
+function cleanCompanyName(value) {
+  return String(value || '').replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
 function isCorrectedReceipt(bill, payment) {
   return Boolean(payment?.corrected || bill?.corrected || payment?.history_corrected || bill?.history_corrected)
 }
@@ -246,19 +252,22 @@ function printKitchenTicketViaBrowser(order) {
 }
 
 // Struk kasir lewat cetak browser (fallback kalau bridge gagal).
-export function printReceiptViaBrowser(bill, payment, paymentTimeLabel) {
+export function printReceiptViaBrowser(bill, payment, paymentTimeLabel, opts = {}) {
   const paid = payment.amount_paid ?? payment.amountPaid ?? 0
   const change = payment.change ?? 0
   const taxIncluded = Boolean(payment.tax_included ?? bill.tax_included)
   const taxAmount = payment.tax_amount ?? bill.tax_amount
-  const taxLine = taxLinesHtml(bill, payment, taxIncluded) 
+  const taxLine = taxLinesHtml(bill, payment, taxIncluded)
+  const companyName = cleanCompanyName(opts.companyName)
   const body = `
     <h1>Cafe SALIRA</h1>
+    <p class="center" style="font-size:10px;margin:0 0 4px">SPIRIT BARU INTERNATIONAL株式会社</p>
     <p class="center">Indonesia Restaurant &amp; Halal Food</p>
     <p class="center">インドネシア料理・ハラルフード</p>
     ${receiptContact().address ? `<p class="center">${escapeHtml(receiptContact().address)}</p>` : ''}
     ${receiptContact().phone ? `<p class="center">TEL ${escapeHtml(receiptContact().phone)}</p>` : ''}
     <p class="center">登録番号 T3011101073617</p>
+    ${companyName ? `<hr><p><strong>${escapeHtml(companyName)} 御中</strong></p><p>但し、飲食代として</p>` : ''}
     ${isCorrectedReceipt(bill, payment) ? '<p class="center"><strong>【訂正済み】STRUK KOREKSI</strong></p>' : ''}
     <p class="center">${bill.table_number > 0 ? `<strong>${bill.table_number}番テーブル</strong> ` : ''}${escapeHtml(bill.bill_code)}</p>
     <hr>
@@ -426,6 +435,7 @@ function bridgeReceiptPayload(bill, payment, paymentTimeLabel, opts) {
       .join('; ')].filter(Boolean).join('; '),
     kick_drawer: kickDrawer,
     cut: true,
+    company_name: cleanCompanyName(opts?.companyName),
     restaurant_phone: receiptContact().phone || '',
     restaurant_address: receiptContact().address || '',
     formatted_amounts: {
@@ -493,7 +503,7 @@ export function printKitchenTicket(order, opts = {}) {
 export function printReceipt(bill, payment, paymentTimeLabel, opts = {}) {
   const payload = bridgeReceiptPayload(bill, payment, paymentTimeLabel, opts)
   return tryBridgeThenBrowser(payload, () =>
-    printReceiptViaBrowser(bill, payment, paymentTimeLabel),
+    printReceiptViaBrowser(bill, payment, paymentTimeLabel, opts),
   )
 }
 

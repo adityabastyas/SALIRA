@@ -76,6 +76,12 @@ func setupBillEditTest(t *testing.T) *billEditFixture {
 			t.Fatalf("EnsureBillFoodDeleteSchema ke-%d: %v", i+1, err)
 		}
 	}
+	// Migrasi 013 audit struk perusahaan, aman berulang.
+	for i := 0; i < 2; i++ {
+		if err := db.EnsureCompanyReceiptSchema(conn, migrate("013_struk_perusahaan.sql")); err != nil {
+			t.Fatalf("EnsureCompanyReceiptSchema ke-%d: %v", i+1, err)
+		}
+	}
 	if err := db.Seed(conn); err != nil {
 		t.Fatal(err)
 	}

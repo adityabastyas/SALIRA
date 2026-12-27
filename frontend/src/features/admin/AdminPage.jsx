@@ -49,6 +49,7 @@ import StaffNavbar from '../../components/StaffNavbar.jsx'
 import { downloadRecapPdf, periodLabel, periodSlug, printRecap, recapSalesRows } from '../../api/rekap.js'
 import { photoForMenu } from '../../api/menuPhotos.js'
 import ConfirmDialog from '../../components/ConfirmDialog.jsx'
+import CompanyReceiptDialog from '../../components/CompanyReceiptDialog.jsx'
 import { HistoryDetailView } from '../../components/BillAudit.jsx'
 import './AdminPage.css'
 
@@ -183,6 +184,7 @@ export default function AdminPage() {
   const [cancelBusy, setCancelBusy] = useState(false)
   const [cancelError, setCancelError] = useState('')
   const [historyCorrection, setHistoryCorrection] = useState(null)
+  const [companyTarget, setCompanyTarget] = useState(null)
   const [correctionBusy, setCorrectionBusy] = useState(false)
   const [correctionError, setCorrectionError] = useState('')
 
@@ -250,6 +252,7 @@ export default function AdminPage() {
       setCategories(freshCategories)
       setMenu(freshMenu)
       setSettings(freshSettings)
+      try { localStorage.setItem('salira:contact', JSON.stringify({ phone: freshSettings.restaurant_phone || '', address: freshSettings.restaurant_address || '' })) } catch {}
       setUsers(freshUsers)
       setRoleDrafts(Object.fromEntries(freshUsers.map((u) => [u.id, u.role])))
       setSettingsForm({
@@ -2407,6 +2410,18 @@ export default function AdminPage() {
                     </div>
                     {row.source !== 'batal' && (
                       <div className="admin-row-actions">
+                        <button
+                          type="button"
+                          onClick={() => setCompanyTarget({
+                            historyId: row.payment_id,
+                            billCode: row.bill_code,
+                            tableNumber: row.table_number,
+                            total: row.total,
+                            row,
+                          })}
+                        >
+                          Cetak Struk Perusahaan
+                        </button>
                         <button type="button" onClick={() => openHistoryCorrection(row)}>Edit History</button>
                         <button type="button" className="admin-button--danger" onClick={() => handleDeleteHistoryItem(row)}>
                           Hapus
@@ -2420,6 +2435,13 @@ export default function AdminPage() {
           </section>
         )}
       </main>
+      {companyTarget && (
+        <CompanyReceiptDialog
+          target={companyTarget}
+          onClose={() => setCompanyTarget(null)}
+          onDone={(result, name) => setNotice(`Struk perusahaan ${name} tercetak, laci tidak dibuka.`)}
+        />
+      )}
       {cancelTarget && (
         <div className="admin-popup-backdrop" role="dialog" aria-modal="true" aria-label="Batalkan tagihan">
           <div className="admin-popup admin-popup--wide">

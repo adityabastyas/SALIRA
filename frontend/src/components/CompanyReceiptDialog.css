@@ -1,0 +1,71 @@
+.company-receipt-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(30, 18, 12, 0.55);
+  display: grid;
+  place-items: center;
+  z-index: 70;
+  padding: 16px;
+}
+.company-receipt-popup {
+  background: #fffdf8;
+  border-radius: 16px;
+  padding: 22px;
+  width: min(440px, 100%);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.3);
+}
+.company-receipt-popup h3 {
+  margin-top: 0;
+  color: #3e2723;
+}
+.company-receipt-muted {
+  color: #6d4c41;
+  font-size: 14px;
+}
+.company-receipt-field {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+}
+.company-receipt-field input {
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 1px solid #d7ccc8;
+  border-radius: 10px;
+  font-size: 16px;
+}
+.company-receipt-preview {
+  background: #fff8e1;
+  border: 1px dashed #d7a94f;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-weight: 700;
+}
+.company-receipt-error {
+  color: #b3261e;
+}
+.company-receipt-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+.company-receipt-actions button {
+  min-height: 48px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  border: 1px solid #d7ccc8;
+  background: #fff;
+  cursor: pointer;
+  font-weight: 700;
+}
+.company-receipt-actions button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.company-receipt-confirm {
+  background: #6d4c41 !important;
+  color: #fff;
+  border-color: #6d4c41 !important;
+}

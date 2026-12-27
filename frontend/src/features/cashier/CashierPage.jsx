@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ConfirmDialog from '../../components/ConfirmDialog.jsx'
+import CompanyReceiptDialog from '../../components/CompanyReceiptDialog.jsx'
 import StaffNavbar from '../../components/StaffNavbar.jsx'
 import { downloadRecapPdf, periodLabel, periodSlug, printRecap, recapSalesRows } from '../../api/rekap.js'
 import {
@@ -223,6 +224,7 @@ export default function CashierPage() {
   const [lastPayment, setLastPayment] = useState(null)
   const [lastReceipt, setLastReceipt] = useState(null)
   const [receiptNotice, setReceiptNotice] = useState('')
+  const [companyTarget, setCompanyTarget] = useState(null)
   // Status bridge ESC/POS, sama maknanya dengan di KitchenPage:
   // 'unknown' | 'bridge' | 'browser' | 'off'.
   const [printerStatus, setPrinterStatus] = useState('unknown')
@@ -1843,6 +1845,21 @@ export default function CashierPage() {
                   <button type="button" className="cashier-refresh-button" onClick={handlePrintReceipt}>
                     Cetak struk
                   </button>
+                  <button
+                    type="button"
+                    className="cashier-refresh-button"
+                    onClick={() => setCompanyTarget({
+                      historyId: lastReceipt.payment.payment_id,
+                      billCode: lastReceipt.bill.bill_code,
+                      tableNumber: lastReceipt.bill.table_number,
+                      total: lastReceipt.payment.total ?? lastReceipt.bill.total,
+                      bill: lastReceipt.bill,
+                      payment: lastReceipt.payment,
+                      paymentTime: lastReceipt.paymentTime,
+                    })}
+                  >
+                    Cetak Struk Perusahaan
+                  </button>
                   {receiptNotice && (
                     <p className="cashier-muted cashier-small" role="status">
                       {receiptNotice}
@@ -2648,12 +2665,37 @@ export default function CashierPage() {
                   {historyOpen[row.payment_id] && (
                     <HistoryDetailView detail={historyOpen[row.payment_id]} />
                   )}
+                  {row.source !== 'batal' && (
+                    <button
+                      type="button"
+                      onClick={() => setCompanyTarget({
+                        historyId: row.payment_id,
+                        billCode: row.bill_code,
+                        tableNumber: row.table_number,
+                        total: row.total,
+                        row,
+                      })}
+                    >
+                      Cetak Struk Perusahaan
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
           </section>
         )}
       </main>
+      {companyTarget && (
+        <CompanyReceiptDialog
+          target={companyTarget}
+          printerOff={!(settings?.printer_enabled && settings?.cashier_printer_enabled)}
+          onClose={() => setCompanyTarget(null)}
+          onDone={(result, name) => {
+            applyPrintResult(result)
+            setReceiptNotice(`Struk perusahaan ${name} tercetak, laci tidak dibuka.`)
+          }}
+        />
+      )}
 
       {modalMenu && (
         <div className="cashier-modal-overlay" onClick={() => setModalMenu(null)}>

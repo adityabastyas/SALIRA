@@ -663,6 +663,16 @@ export function getHistoryDetail(paymentId) {
   return staffRequest(`/api/history/${paymentId}/detail`)
 }
 
+// Catat audit cetak struk perusahaan (kasir/admin). Hanya mencatat
+// nama perusahaan + siapa mencetak; pembayaran tidak berubah dan
+// laci tidak dibuka. Cetak fisiknya lewat printReceipt manual.
+export function recordCompanyReceipt(paymentId, companyName) {
+  return staffRequest(`/api/history/${paymentId}/company-receipt`, {
+    method: 'POST',
+    body: JSON.stringify({ company_name: companyName }),
+  })
+}
+
 // Koreksi tercatat History, khusus Admin di backend. Data lama tetap
 // tersimpan sebagai snapshot sebelum; reason wajib.
 export function correctHistory(paymentId, payload) {

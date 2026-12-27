@@ -444,3 +444,9 @@ func EnsureBillFoodDeleteSchema(conn *sql.DB) error {
 	}
 	return tx.Commit()
 }
+
+// EnsureCompanyReceiptSchema menjalankan migrasi 013: tabel audit
+// cetak struk perusahaan. Aman dijalankan setiap start.
+func EnsureCompanyReceiptSchema(conn *sql.DB, migrationSQL string) error {
+	return Migrate(conn, migrationSQL)
+}

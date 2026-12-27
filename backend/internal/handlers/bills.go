@@ -1134,6 +1134,7 @@ func (s *Server) HistoryDetail(w http.ResponseWriter, r *http.Request) {
 		"payment_id": id, "items": items,
 		"shop_items": shopItems, "corrections": corrections,
 		"history_corrections": historyCorrections,
+		"company_receipts":    loadCompanyReceiptPrintsQ(s.DB, id),
 		"corrected":           len(historyCorrections) > 0,
 		"promo_discount":      promoDiscount, "promo_lines": promoLines,
 		"cancellation": cancellation,

@@ -126,7 +126,8 @@ export function HistoryDetailView({ detail }) {
   const promoLines = detail?.promo_lines || []
   const historyCorrections = detail?.history_corrections || []
   const cancellation = detail?.cancellation || null
-  if (items.length === 0 && corrections.length === 0 && !cancellation) {
+  const companyReceipts = detail?.company_receipts || []
+  if (items.length === 0 && corrections.length === 0 && !cancellation && companyReceipts.length === 0) {
     return <p className="bill-audit-meta">Tidak ada rincian item untuk pembayaran ini.</p>
   }
   return (
@@ -173,6 +174,22 @@ export function HistoryDetailView({ detail }) {
         </ul>
       )}
       <CorrectionsList corrections={corrections} />
+      {companyReceipts.length > 0 && (
+        <div className="bill-audit">
+          <h3 className="bill-audit-title">Struk perusahaan pernah dicetak</h3>
+          <ul className="bill-audit-list">
+            {companyReceipts.map((r) => (
+              <li key={r.id} className="bill-audit-row">
+                <span>{r.company_name} 御中 · 但し、飲食代として</span>
+                <span className="bill-audit-meta">
+                  dicetak {r.actor_username || 'staf'}
+                  {r.created_at ? ` · ${new Date(r.created_at).toLocaleString('id-ID')}` : ''}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {historyCorrections.length > 0 && (
         <div className="bill-audit">
           <h3 className="bill-audit-title">Riwayat koreksi History</h3>

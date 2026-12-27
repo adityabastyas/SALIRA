@@ -62,6 +62,9 @@ var promoBatalEditHistorySQL string
 var detailTagihanMakananHapusSQL string
 var _ = detailTagihanMakananHapusSQL
 
+//go:embed migrations/013_struk_perusahaan.sql
+var strukPerusahaanSQL string
+
 func main() {
 	loadEnvFile(".env") // file .env opsional; kalau tidak ada, pakai environment biasa
 
@@ -153,6 +156,10 @@ func main() {
 		logger.Error("gagal migrasi detail tagihan makanan/hapus", "error", err)
 		os.Exit(1)
 	}
+	if err := db.EnsureCompanyReceiptSchema(conn, strukPerusahaanSQL); err != nil {
+		logger.Error("gagal migrasi struk perusahaan", "error", err)
+		os.Exit(1)
+	}
 
 	srv := &handlers.Server{
 		DB:        conn,
@@ -234,6 +241,7 @@ func registerRoutes(mux *http.ServeMux, srv *handlers.Server) {
 	mux.HandleFunc("POST /api/bills/{bill_code}/shop-items/{item_id}/remove", staff(srv.RemoveBillShopItemByCode))
 	mux.HandleFunc("GET /api/history", staff(srv.History))
 	mux.HandleFunc("GET /api/history/{id}/detail", staff(srv.HistoryDetail))
+	mux.HandleFunc("POST /api/history/{id}/company-receipt", staff(srv.RecordCompanyReceipt))
 	mux.HandleFunc("POST /api/tables/{id}/bill/cancel", staff(srv.CancelBillByTable))
 	mux.HandleFunc("POST /api/bills/{bill_code}/cancel", staff(srv.CancelBillByCode))
 	mux.HandleFunc("POST /api/history/{id}/correct", adminOnly(srv.CorrectHistory))
