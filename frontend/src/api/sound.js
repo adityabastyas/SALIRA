@@ -1,7 +1,10 @@
 // Bunyi pesanan baru untuk layar dapur dan kasir, tanpa file suara,
 // dibuat dari Web Audio API saat pertama kali dibutuhkan. Dapur dan
 // kasir sengaja beda bunyi supaya staf tahu layar mana yang dipanggil:
-// dapur = tiga bip naik yang tegas, kasir = pin-pon lembut dua nada.
+// dapur = pola tegas 5 detik (tiga rangkaian bip naik), kasir =
+// pin-pon lembut dua nada. Pola dapur yang panjang supaya terdengar
+// di dapur yang ramai; pengulangan pengingatnya diatur KitchenPage
+// (maksimal 4 kali, jeda 15 detik, selama masih ada pesanan baru).
 //
 // Browser hanya mengizinkan suara setelah ada interaksi pengguna
 // (klik/tombol), jadi unlockSound() dipanggil dari aksi login dan dari
@@ -40,22 +43,37 @@ function beep(atSeconds, durationSeconds = 0.16, frequency = 880, volume = 0.25)
   osc.stop(ctx.currentTime + atSeconds + durationSeconds + 0.05)
 }
 
-// Dipanggil sekali per pesanan baru yang terdeteksi (deduplikasi
+// Lama pola bunyi dapur; KitchenPage memakai ini supaya bunyi
+// pengingat/batch baru tidak tumpang tindih dengan yang sedang jalan.
+export const KITCHEN_SOUND_MS = 5000
+
+// Dipanggil sekali per batch pesanan baru yang terdeteksi (deduplikasi
 // dilakukan di halaman yang memanggil). kind: 'dapur' | 'kasir'.
+// Mengembalikan true hanya kalau bunyi benar-benar mulai; false bila
+// bisu atau konteks audio belum dibuka browser, supaya pemanggil
+// tidak menghitungnya sebagai bunyi yang sudah terdengar.
 export function playOrderSound(muted, kind = 'kasir') {
-  if (muted) return
+  if (muted) return false
   try {
     unlockSound()
-    if (!audioCtx || audioCtx.state !== 'running') return
+    if (!audioCtx || audioCtx.state !== 'running') return false
     if (kind === 'dapur') {
-      beep(0, 0.14, 988, 0.3)
-      beep(0.2, 0.14, 988, 0.3)
-      beep(0.4, 0.22, 1319, 0.3)
+      // Tiga rangkaian "bip-bip-biiip" naik dalam 5 detik:
+      // 0,0-1,2 dtk, 1,7-2,9 dtk, 3,4-4,9 dtk.
+      for (const start of [0, 1.7, 3.4]) {
+        beep(start, 0.16, 988, 0.32)
+        beep(start + 0.24, 0.16, 988, 0.32)
+        beep(start + 0.48, 0.34, 1319, 0.32)
+      }
+      // Nada penutup pendek tepat sebelum 5 detik.
+      beep(4.55, 0.4, 1568, 0.3)
     } else {
       beep(0, 0.28, 659, 0.22)
       beep(0.32, 0.42, 523, 0.22)
     }
+    return true
   } catch {
     // Gagal bunyi tidak boleh merusak halaman.
+    return false
   }
 }

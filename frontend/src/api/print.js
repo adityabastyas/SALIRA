@@ -51,15 +51,26 @@ function barcodeSvg(code) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="48" viewBox="0 0 ${width} 48" role="img" aria-label="Kode ${escapeHtml(code)}">${rects.join('')}</svg>`
 }
 
-function variantText(item) {
-  const variants = (item.variants || [])
-    .map((v) => {
-      if (typeof v === 'string') return v
-      if (v && typeof v === 'object') return v.option || v.name || ''
-      return ''
-    })
+function variantOptionText(v) {
+  if (typeof v === 'string') return v
+  if (v && typeof v === 'object') return v.option || v.name || ''
+  return ''
+}
+
+function isNasiUdukText(text) {
+  return String(text || '').toLowerCase().includes('nasi uduk')
+}
+
+// Versi HTML untuk struk/tiket browser: NASI UDUK tebal huruf besar
+// supaya dapur/kasir langsung melihat pilihan nasinya.
+function variantHtml(item) {
+  return (item.variants || [])
+    .map(variantOptionText)
     .filter(Boolean)
-  return variants.join(', ')
+    .map((text) => (isNasiUdukText(text)
+      ? '<strong class="uduk">NASI UDUK</strong>'
+      : escapeHtml(text)))
+    .join(', ')
 }
 
 // Item batal hasil Edit Tagihan (line_status "voided") tidak pernah
@@ -111,10 +122,10 @@ function isCorrectedReceipt(bill, payment) {
 function itemsRows(items, markReduced = true) {
   return activeItems(items)
     .map((item) => {
-      const variants = variantText(item)
+      const variants = variantHtml(item)
       const note = item.note ? ` <span class="note">(catatan: ${escapeHtml(item.note)})</span>` : ''
       const unit = item.price_snapshot ?? item.price ?? item.unit_price ?? (item.qty ? Math.round(item.subtotal / item.qty) : item.subtotal)
-      return `<tr><td>${escapeHtml(item.name)}${markReduced && item.tax_rate_type === 'reduced' ? ' ※' : ''}${variants ? ` <span class="note">(${escapeHtml(variants)})</span>` : ''}${note}<br>&nbsp;&nbsp;${item.qty} x ${formatYen(unit)}</td><td class="r">${formatYen(item.gross_subtotal ?? item.subtotal)}</td></tr>`
+      return `<tr><td>${escapeHtml(item.name)}${markReduced && item.tax_rate_type === 'reduced' ? ' ※' : ''}${variants ? ` <span class="note">(${variants})</span>` : ''}${note}<br>&nbsp;&nbsp;${item.qty} x ${formatYen(unit)}</td><td class="r">${formatYen(item.gross_subtotal ?? item.subtotal)}</td></tr>`
     })
     .join('')
 }
@@ -178,6 +189,7 @@ function documentHtml(title, body) {
     td.r, th.r { text-align: right; }
     .total { font-size: 16px; font-weight: bold; }
     .note { color: #555; }
+    .uduk { color: #111; font-weight: 900; text-transform: uppercase; letter-spacing: 0.04em; }
     .barcode { margin: 14px 0 2px; text-align: center; }
     .barcode svg { max-width: 100%; }
     .barcode-code { text-align: center; font-size: 13px; letter-spacing: 2px; margin: 0 0 8px; }
@@ -309,12 +321,15 @@ function bridgeItems(rawItems) {
     name: String(item.name ?? ''),
     variants: (item.variants || [])
       .map((v) => {
-        if (typeof v === 'string') return v
-        if (v && typeof v === 'object') {
-          if (v.variant && v.option) return `${v.variant}: ${v.option}`
-          return v.option || v.name || ''
+        let text = ''
+        if (typeof v === 'string') text = v
+        else if (v && typeof v === 'object') {
+          if (v.variant && v.option) text = `${v.variant}: ${v.option}`
+          else text = v.option || v.name || ''
         }
-        return ''
+        // Bridge mencetak varian apa adanya (dan menebalkan baris
+        // NASI UDUK): kirim huruf besar supaya tegas di kertas.
+        return isNasiUdukText(text) ? 'Nasi: NASI UDUK' : text
       })
       .filter(Boolean),
     note: item.note ? String(item.note) : '',

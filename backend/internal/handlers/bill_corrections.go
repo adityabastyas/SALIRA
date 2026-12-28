@@ -765,47 +765,14 @@ func (s *Server) replaceBillItem(w http.ResponseWriter, r *http.Request, tableID
 				return nil, badRequest(fmt.Sprintf("menu %s sedang tidak disajikan", menu.name))
 			}
 
-			// Varian menu pengganti: harga satuan = harga menu +
-			// delta opsi, validasi sama seperti checkout.
-			unitPrice := menu.price
-			variantList := []map[string]any{}
-			seenOption := map[int64]bool{}
-			seenGroup := map[int64]bool{}
-			for _, optID := range optionIDs {
-				if seenOption[optID] {
-					continue
-				}
-				seenOption[optID] = true
-				var opt struct {
-					variantID   int64
-					variantName string
-					optionName  string
-					delta       int
-					menuID      int64
-				}
-				err := tx.QueryRow(
-					`SELECT v.id, v.name, vo.name, vo.price_delta, v.menu_id
-					 FROM variant_options vo JOIN variants v ON v.id = vo.variant_id
-					 WHERE vo.id = ?`, optID).
-					Scan(&opt.variantID, &opt.variantName, &opt.optionName, &opt.delta, &opt.menuID)
-				if err == sql.ErrNoRows {
-					return nil, badRequest(fmt.Sprintf("varian tidak ditemukan (option id %d)", optID))
-				}
-				if err != nil {
-					return nil, err
-				}
-				if opt.menuID != body.NewMenuID {
-					return nil, badRequest(fmt.Sprintf("varian %s bukan varian dari %s", opt.optionName, menu.name))
-				}
-				if seenGroup[opt.variantID] {
-					return nil, badRequest(fmt.Sprintf("varian %s hanya boleh dipilih satu", opt.variantName))
-				}
-				seenGroup[opt.variantID] = true
-				unitPrice += opt.delta
-				variantList = append(variantList, map[string]any{
-					"variant": opt.variantName, "option": opt.optionName, "price_delta": opt.delta,
-				})
+			// Varian menu pengganti: validasi + delta + snapshot sama
+			// seperti checkout, termasuk default Nasi Biasa bila grup
+			// Nasi ada tapi tidak dipilih (Nasi Uduk +¥100).
+			delta, variantList, err := resolveVariantOptionsTx(tx, body.NewMenuID, menu.name, optionIDs)
+			if err != nil {
+				return nil, badRequest(err.Error())
 			}
+			unitPrice := menu.price + delta
 			if unitPrice < 0 {
 				return nil, badRequest(fmt.Sprintf("varian membuat harga %s negatif", menu.name))
 			}

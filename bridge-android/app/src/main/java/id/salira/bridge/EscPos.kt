@@ -252,7 +252,13 @@ object EscPos {
             val head = if (payload.kind == "receipt" && item.taxRateType == "reduced") item.name + " \u203B" else item.name
             for (line in wrap(head, COLS)) b.text(line)
             for (variant in item.variants) {
-                for (line in wrap(variant, COLS - 2)) b.text("  $line")
+                // NASI UDUK dicetak tebal huruf besar supaya dapur/
+                // kasir langsung melihat pilihan nasinya di kertas.
+                val uduk = variant.contains("nasi uduk", ignoreCase = true)
+                val label = if (uduk) "Nasi: NASI UDUK" else variant
+                if (uduk) b.bold(true)
+                for (line in wrap(label, COLS - 2)) b.text("  $line")
+                if (uduk) b.bold(false)
             }
             if (item.note.isNotBlank()) {
                 for (line in wrap("Catatan: ${item.note}", COLS - 2)) b.text("  $line")

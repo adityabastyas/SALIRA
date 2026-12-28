@@ -20,6 +20,10 @@
   padding: 20px;
   width: 100%;
   max-width: 440px;
+  /* Daftar panjang (mis. kandidat Pasang Varian Nasi) menggulir di
+     dalam popup, tombol Batal/konfirmasi tetap terjangkau. */
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
 }
 
 .confirm-title {

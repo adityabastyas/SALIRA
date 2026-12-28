@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strings"
+	"unicode/utf8"
 
 	"salira-backend/internal/db"
 )
@@ -124,8 +126,10 @@ func (s *Server) DeleteOrderItem(w http.ResponseWriter, r *http.Request) {
 // --- Tambah makanan menu restoran ke tagihan meja ---
 
 type addBillFoodLine struct {
-	MenuID int64 `json:"menu_id"`
-	Qty    int   `json:"qty"`
+	MenuID           int64   `json:"menu_id"`
+	Qty              int     `json:"qty"`
+	Note             string  `json:"note"`
+	VariantOptionIDs []int64 `json:"variant_option_ids"`
 }
 
 type addBillFoodBody struct {
@@ -141,7 +145,11 @@ func (b addBillFoodBody) normalizedLines() ([]addBillFoodLine, string) {
 	if len(b.Items) > 100 {
 		return nil, "maksimal 100 jenis makanan sekali tambah"
 	}
-	byMenu := map[int64]int{}
+	// Baris digabung hanya bila menu + pilihan varian + catatan sama
+	// persis: menu yang sama dengan Nasi Biasa dan Nasi Uduk adalah
+	// dua baris dapur yang berbeda.
+	byKey := map[string]*addBillFoodLine{}
+	keys := []string{}
 	for _, line := range b.Items {
 		if line.MenuID <= 0 {
 			return nil, "menu_id wajib diisi"
@@ -149,21 +157,51 @@ func (b addBillFoodBody) normalizedLines() ([]addBillFoodLine, string) {
 		if line.Qty <= 0 || line.Qty > 99 {
 			return nil, "jumlah makanan harus 1-99"
 		}
-		byMenu[line.MenuID] += line.Qty
-		if byMenu[line.MenuID] > 99 {
-			return nil, "jumlah makanan harus 1-99"
+		note := strings.TrimSpace(line.Note)
+		if utf8.RuneCountInString(note) > 200 {
+			return nil, "catatan item maksimal 200 karakter"
 		}
+		seenOpt := map[int64]bool{}
+		optionIDs := []int64{}
+		for _, id := range line.VariantOptionIDs {
+			if id <= 0 {
+				return nil, "variant_option_ids tidak valid"
+			}
+			if !seenOpt[id] {
+				seenOpt[id] = true
+				optionIDs = append(optionIDs, id)
+			}
+		}
+		sort.Slice(optionIDs, func(i, j int) bool { return optionIDs[i] < optionIDs[j] })
+		key := fmt.Sprintf("%d|%v|%s", line.MenuID, optionIDs, note)
+		if existing, ok := byKey[key]; ok {
+			existing.Qty += line.Qty
+			if existing.Qty > 99 {
+				return nil, "jumlah makanan harus 1-99"
+			}
+			continue
+		}
+		normalized := addBillFoodLine{MenuID: line.MenuID, Qty: line.Qty, Note: note, VariantOptionIDs: optionIDs}
+		byKey[key] = &normalized
+		keys = append(keys, key)
 	}
-	lines := make([]addBillFoodLine, 0, len(byMenu))
-	for menuID, qty := range byMenu {
-		lines = append(lines, addBillFoodLine{MenuID: menuID, Qty: qty})
+	lines := make([]addBillFoodLine, 0, len(keys))
+	for _, key := range keys {
+		lines = append(lines, *byKey[key])
 	}
-	sort.Slice(lines, func(i, j int) bool { return lines[i].MenuID < lines[j].MenuID })
+	sort.Slice(lines, func(i, j int) bool {
+		if lines[i].MenuID != lines[j].MenuID {
+			return lines[i].MenuID < lines[j].MenuID
+		}
+		return fmt.Sprint(lines[i].VariantOptionIDs) < fmt.Sprint(lines[j].VariantOptionIDs)
+	})
 	return lines, ""
 }
 
 // POST /api/tables/{id}/bill/menu-items — staf.
-// Body {items:[{menu_id,qty},...], idempotency_key, reason?}.
+// Body {items:[{menu_id,qty,note?,variant_option_ids?},...], idempotency_key, reason?}.
+// Varian divalidasi seperti pesanan biasa (Nasi Uduk +¥100, tanpa
+// pilihan nasi = default Nasi Biasa) dan snapshot-nya masuk dapur.
 // Makanan masuk sebagai order baru status "baru" (masuk dapur/tiket
 // seperti pesanan manual kasir), pajak standar mengikuti snapshot
 // tagihan, stok berkurang atomik, audit per makanan.
@@ -213,9 +251,14 @@ func (s *Server) addBillFood(w http.ResponseWriter, r *http.Request, tableID int
 				name     string
 				price    int
 				subtotal int
+				variants []map[string]any
 			}
 			prep := make([]prepared, 0, len(lines))
 			subtotal := 0
+			qtyByMenu := map[int64]int{}
+			for _, line := range lines {
+				qtyByMenu[line.MenuID] += line.Qty
+			}
 			for _, line := range lines {
 				var menu struct {
 					name   string
@@ -234,12 +277,20 @@ func (s *Server) addBillFood(w http.ResponseWriter, r *http.Request, tableID int
 				if menu.active != 1 {
 					return nil, badRequest(fmt.Sprintf("menu %s sedang tidak disajikan", menu.name))
 				}
-				if menu.stock >= 0 && line.Qty > menu.stock {
+				if menu.stock >= 0 && qtyByMenu[line.MenuID] > menu.stock {
 					return nil, badRequest(fmt.Sprintf("stok %s tinggal %d", menu.name, menu.stock))
 				}
-				st := menu.price * line.Qty
+				delta, variantList, err := resolveVariantOptionsTx(tx, line.MenuID, menu.name, line.VariantOptionIDs)
+				if err != nil {
+					return nil, badRequest(err.Error())
+				}
+				unitPrice := menu.price + delta
+				if unitPrice < 0 {
+					return nil, badRequest(fmt.Sprintf("varian membuat harga %s negatif", menu.name))
+				}
+				st := unitPrice * line.Qty
 				subtotal += st
-				prep = append(prep, prepared{line, menu.name, menu.price, st})
+				prep = append(prep, prepared{line, menu.name, unitPrice, st, variantList})
 			}
 			groups, taxAmount, total := db.CalcTaxGroups(
 				[]db.TaxGroup{{RateType: "standard", Percent: percent, Subtotal: subtotal}},
@@ -267,13 +318,13 @@ func (s *Server) addBillFood(w http.ResponseWriter, r *http.Request, tableID int
 			rowBefore := totalsOf(before)
 			runningSubtotal := before.Subtotal
 			for i, p := range prep {
-				variantsJSON, _ := json.Marshal([]map[string]any{})
+				variantsJSON, _ := json.Marshal(p.variants)
 				res, err := tx.Exec(
 					`INSERT INTO order_items(order_id, menu_id, name_snapshot, price_snapshot, qty,
 						variants_json, note, subtotal, tax_rate_type, tax_percent_snapshot, line_status)
-					 VALUES(?, ?, ?, ?, ?, ?, '', ?, 'standard', ?, 'active')`,
+					 VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'standard', ?, 'active')`,
 					orderID, p.line.MenuID, p.name, p.price, p.line.Qty,
-					string(variantsJSON), p.subtotal, percent)
+					string(variantsJSON), p.line.Note, p.subtotal, percent)
 				if err != nil {
 					return nil, err
 				}

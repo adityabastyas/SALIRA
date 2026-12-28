@@ -80,6 +80,15 @@ function variantLabel(variant) {
   return variant.option || variant.name || ''
 }
 
+// Nasi Uduk ditegaskan di kasir (huruf besar + tebal) supaya kasir
+// dan dapur sama-sama langsung melihat pilihan nasinya.
+function isNasiUdukLabel(label) {
+  return String(label || '').toLowerCase().includes('nasi uduk')
+}
+function udukLabel(label) {
+  return isNasiUdukLabel(label) ? 'Nasi: NASI UDUK' : label
+}
+
 // Sama persis dengan CalcTaxTotal di backend (internal/db/db.go).
 // excluded=true harga belum termasuk pajak: pajak ditambah di atas,
 // round(subtotal*persen/100) seperti perilaku lama.
@@ -306,6 +315,8 @@ export default function CashierPage() {
   const [modalQty, setModalQty] = useState(1)
   const [modalNote, setModalNote] = useState('')
   const [modalSelections, setModalSelections] = useState({})
+  // Modal varian yang sama dipakai pesanan manual dan Tambah Makanan.
+  const [modalTarget, setModalTarget] = useState('manual') // 'manual' | 'billFood'
 
   // Edit Tagihan (koreksi item aktif) + barang toko di tagihan meja.
   // Semua perubahan tercatat di backend (item batal + corrections[])
@@ -346,7 +357,9 @@ export default function CashierPage() {
   const [billFoodOpen, setBillFoodOpen] = useState(false)
   const [billFoodSearch, setBillFoodSearch] = useState('')
   const [billFoodCategoryId, setBillFoodCategoryId] = useState('all')
-  const [billFoodCart, setBillFoodCart] = useState({}) // menu_id -> qty
+  // Baris Tambah Makanan: menu yang sama dengan varian berbeda
+  // (Nasi Biasa vs Nasi Uduk) adalah baris terpisah.
+  const [billFoodCart, setBillFoodCart] = useState([])
   const [billFoodBusy, setBillFoodBusy] = useState(false)
   const [billFoodError, setBillFoodError] = useState('')
 
@@ -741,10 +754,8 @@ export default function CashierPage() {
     }).sort((a, b) => a.name.localeCompare(b.name, 'id', { sensitivity: 'base' }) || a.id - b.id)
   }, [menu, billFoodCategoryId, billFoodSearch])
   const billFoodCartLines = useMemo(
-    () => menu.filter((item) => (billFoodCart[item.id] || 0) > 0)
-      .map((item) => ({ ...item, qty: billFoodCart[item.id], subtotal: item.price * billFoodCart[item.id] }))
-      .sort((a, b) => a.name.localeCompare(b.name, 'id', { sensitivity: 'base' }) || a.id - b.id),
-    [menu, billFoodCart],
+    () => billFoodCart.map((line) => ({ ...line, subtotal: line.unitPrice * line.qty })),
+    [billFoodCart],
   )
   const billFoodCartQty = billFoodCartLines.reduce((sum, line) => sum + line.qty, 0)
   const billFoodCartSubtotal = billFoodCartLines.reduce((sum, line) => sum + line.subtotal, 0)
@@ -939,7 +950,7 @@ export default function CashierPage() {
     setBillFoodOpen(true)
     setBillFoodSearch('')
     setBillFoodCategoryId('all')
-    setBillFoodCart({})
+    setBillFoodCart([])
     setBillFoodError('')
   }
 
@@ -949,22 +960,47 @@ export default function CashierPage() {
     return item.stock
   }
 
+  function billFoodQtyFor(item) {
+    return billFoodCart
+      .filter((line) => line.menuId === item.id)
+      .reduce((sum, line) => sum + line.qty, 0)
+  }
+
   function billFoodAdd(item) {
     if (billFoodBusy) return
     const cap = billFoodCap(item)
-    if (cap <= 0) return
-    setBillFoodCart((prev) => ({ ...prev, [item.id]: Math.min(cap, (prev[item.id] || 0) + 1) }))
+    if (cap <= 0 || billFoodQtyFor(item) >= cap) return
     setBillFoodError('')
+    // Menu bervarian (termasuk grup Nasi: default Nasi Biasa, bisa
+    // diganti Nasi Uduk +¥100) dipilih dulu di modal varian yang sama
+    // dengan pesanan manual. Menu tanpa varian langsung masuk.
+    if ((item.variants || []).length > 0) {
+      openManualModal(item, 'billFood')
+      return
+    }
+    const key = `${item.id}||`
+    setBillFoodCart((prev) => {
+      const existing = prev.find((line) => line.key === key)
+      if (!existing) {
+        return [...prev, {
+          key, menuId: item.id, name: item.name, unitPrice: item.price,
+          qty: 1, note: '', optionIds: [], optionLabels: [], stock: item.stock,
+        }]
+      }
+      return prev.map((line) => (line.key === key ? { ...line, qty: line.qty + 1 } : line))
+    })
   }
 
   function billFoodRemove(item) {
     if (billFoodBusy) return
+    // Kurangi baris terakhir menu ini yang ditambahkan (ringkasan di
+    // bawah menampilkan varian tiap baris, jadi terlihat yang berkurang).
     setBillFoodCart((prev) => {
-      const qty = (prev[item.id] || 0) - 1
-      const next = { ...prev }
-      if (qty <= 0) delete next[item.id]
-      else next[item.id] = qty
-      return next
+      const index = prev.map((line) => line.menuId).lastIndexOf(item.id)
+      if (index < 0) return prev
+      return prev
+        .map((line, i) => (i === index ? { ...line, qty: line.qty - 1 } : line))
+        .filter((line) => line.qty > 0)
     })
     setBillFoodError('')
   }
@@ -972,9 +1008,15 @@ export default function CashierPage() {
   async function confirmAddBillFood() {
     if (!selectedBill || billFoodCartLines.length === 0 || billFoodBusy) return
     const lines = billFoodCartLines
-    const items = lines.map((line) => ({ menu_id: line.id, qty: line.qty }))
-      .sort((a, b) => a.menu_id - b.menu_id)
-    const signature = items.map((item) => `${item.menu_id}:${item.qty}`).join(',')
+    const items = lines.map((line) => ({
+      menu_id: line.menuId,
+      qty: line.qty,
+      note: line.note || '',
+      variant_option_ids: line.optionIds || [],
+    })).sort((a, b) => a.menu_id - b.menu_id)
+    const signature = items
+      .map((item) => `${item.menu_id}:${item.qty}:${item.variant_option_ids.join('.')}:${item.note}`)
+      .join(',')
     const idemKind = `bill-food-add-${selectedBill.table_id}-${signature}`
     setBillFoodBusy(true)
     setBillFoodError('')
@@ -984,7 +1026,7 @@ export default function CashierPage() {
         idemKey: persistentIdemKey(idemKind),
       })
       clearIdemKey(idemKind)
-      setBillFoodCart({})
+      setBillFoodCart([])
       setBillFoodOpen(false)
       applyBill(bill,
         `${lines.length} jenis makanan (${billFoodCartQty} pcs, ${formatYen(billFoodCartSubtotal)}) ` +
@@ -1359,8 +1401,9 @@ export default function CashierPage() {
 
   // --- Pesanan manual: modal varian, sama polanya dengan pelanggan ---
 
-  function openManualModal(item) {
+  function openManualModal(item, target = 'manual') {
     if (item.stock === 0) return
+    setModalTarget(target)
     setModalMenu(item)
     setModalQty(1)
     setModalNote('')
@@ -1406,12 +1449,38 @@ export default function CashierPage() {
     return labels
   }
 
+  // Batas qty modal: untuk Tambah Makanan, stok dikurangi yang sudah
+  // ada di keranjang Tambah Makanan untuk menu yang sama.
+  function modalMaxQty() {
+    if (!modalMenu) return 99
+    if (modalMenu.stock < 0) return 99
+    if (modalTarget === 'billFood') {
+      return Math.max(1, modalMenu.stock - billFoodQtyFor(modalMenu))
+    }
+    return Math.max(1, modalMenu.stock)
+  }
+
   function addManualLine() {
     if (!modalMenu) return
     const optionIds = modalOptionIds()
     const note = modalNote.trim()
     const key = `${modalMenu.id}|${optionIds.join(',')}|${note}`
     const unitPrice = modalUnitPrice()
+    if (modalTarget === 'billFood') {
+      const qty = Math.min(modalQty, modalMaxQty())
+      setBillFoodCart((prev) => {
+        const existing = prev.find((line) => line.key === key)
+        if (!existing) {
+          return [...prev, {
+            key, menuId: modalMenu.id, name: modalMenu.name, unitPrice,
+            qty, note, optionIds, optionLabels: modalOptionLabels(), stock: modalMenu.stock,
+          }]
+        }
+        return prev.map((line) => (line.key === key ? { ...line, qty: line.qty + qty } : line))
+      })
+      setModalMenu(null)
+      return
+    }
     setManualLines((prev) => {
       const existing = prev.find((l) => l.key === key)
       if (!existing) {
@@ -1921,10 +1990,15 @@ export default function CashierPage() {
                                   {(item.variants || [])
                                     .map(variantLabel)
                                     .filter(Boolean)
-                                    .map((label) => (
-                                      <span key={label} className="cashier-muted cashier-small">
+                                    .map((label, labelIndex) => (
+                                      <span
+                                        key={`${label}-${labelIndex}`}
+                                        className={isNasiUdukLabel(label)
+                                          ? 'cashier-variant-uduk'
+                                          : 'cashier-muted cashier-small'}
+                                      >
                                         {' '}
-                                        ({label})
+                                        ({udukLabel(label)})
                                       </span>
                                     ))}
                                   {item.note ? ` (catatan: ${item.note})` : ''}
@@ -2255,10 +2329,15 @@ export default function CashierPage() {
                       <li key={line.key} className="cashier-cart-line">
                         <div>
                           <strong>{line.name}</strong>
-                          {line.optionLabels.map((label) => (
-                            <span key={label} className="cashier-muted cashier-small">
+                          {line.optionLabels.map((label, labelIndex) => (
+                            <span
+                              key={`${label}-${labelIndex}`}
+                              className={isNasiUdukLabel(label)
+                                ? 'cashier-variant-uduk'
+                                : 'cashier-muted cashier-small'}
+                            >
                               {' '}
-                              ({label})
+                              ({udukLabel(label)})
                             </span>
                           ))}
                           {line.note && (
@@ -2698,7 +2777,10 @@ export default function CashierPage() {
       )}
 
       {modalMenu && (
-        <div className="cashier-modal-overlay" onClick={() => setModalMenu(null)}>
+        <div
+          className={`cashier-modal-overlay${modalTarget === 'billFood' ? ' cashier-modal-overlay--top' : ''}`}
+          onClick={() => setModalMenu(null)}
+        >
           <div
             className="cashier-modal"
             role="dialog"
@@ -2776,12 +2858,8 @@ export default function CashierPage() {
                 <button
                   type="button"
                   aria-label="Tambah jumlah"
-                  disabled={modalQty >= (modalMenu.stock >= 0 ? Math.max(1, modalMenu.stock) : 99)}
-                  onClick={() =>
-                    setModalQty((q) =>
-                      Math.min(modalMenu.stock >= 0 ? Math.max(1, modalMenu.stock) : 99, q + 1),
-                    )
-                  }
+                  disabled={modalQty >= modalMaxQty()}
+                  onClick={() => setModalQty((q) => Math.min(modalMaxQty(), q + 1))}
                 >
                   +
                 </button>
@@ -3011,7 +3089,7 @@ export default function CashierPage() {
                 <ProductCard
                   key={item.id}
                   p={item}
-                  qty={billFoodCart[item.id] || 0}
+                  qty={billFoodQtyFor(item)}
                   maxQty={billFoodCap(item)}
                   onAdd={() => billFoodAdd(item)}
                   onRemove={() => billFoodRemove(item)}
@@ -3027,7 +3105,7 @@ export default function CashierPage() {
                 ) : (
                   <>
                     <strong>{billFoodCartLines.length} jenis · {billFoodCartQty} pcs · {formatYen(billFoodCartSubtotal)}</strong>
-                    <span>{billFoodCartLines.map((line) => `${line.name} × ${line.qty}`).join(', ')}</span>
+                    <span>{billFoodCartLines.map((line) => `${line.name}${line.optionLabels?.length ? ` (${line.optionLabels.map(udukLabel).join(', ')})` : ''} × ${line.qty}`).join(', ')}</span>
                   </>
                 )}
               </div>

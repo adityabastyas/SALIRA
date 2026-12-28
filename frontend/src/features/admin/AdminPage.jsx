@@ -28,6 +28,7 @@ import {
   getAdminMenu,
   getCategories,
   getHistory,
+  installRiceVariant,
   getSettings,
   getAdminTables,
   setMaintenanceMode,
@@ -72,6 +73,39 @@ import './AdminPage.css'
 function parseAmount(text) {
   const digits = String(text || '').replace(/[^0-9]/g, '')
   return digits === '' ? null : Number(digits)
+}
+
+// Kandidat varian Nasi (28 Des): menu AKTIF yang namanya/kategorinya
+// mengandung "nasi", atau paket lauk+nasi yang namanya mengandung
+// ayam bakar/goreng, bebek bakar/goreng, ikan bakar, sate, atau lele
+// goreng. Menu bakso/mie/bihun/bubur/minuman (termasuk es/kopi/teh/
+// jus) dan nasi polos itu sendiri ("Nasi", "Nasi Putih", "Nasi Biasa",
+// "Nasi Uduk") tidak ikut. Kata "es" hanya sebagai kata utuh supaya
+// "Nasi Rendang Spesial" tidak terbuang. Backend memeriksa ulang
+// aturan yang sama, jadi daftar ini hanya untuk popup konfirmasi.
+const RICE_EXCLUDED_WORDS = ['bakso', 'mie', 'bihun', 'bubur', 'minuman', 'kopi', 'teh', 'jus']
+const RICE_PLAIN_NAMES = ['nasi', 'nasi putih', 'nasi biasa', 'nasi uduk']
+const RICE_PACKAGE_WORDS = [
+  'ayam bakar', 'ayam goreng', 'bebek bakar', 'bebek goreng',
+  'ikan bakar', 'sate', 'lele goreng',
+]
+
+function isRiceVariantCandidate(item) {
+  if (!item.is_active) return false
+  const name = String(item.name || '').trim().toLowerCase()
+  const category = String(item.category || '').trim().toLowerCase()
+  if (RICE_PLAIN_NAMES.includes(name)) return false
+  const haystack = `${name} ${category}`
+  if (RICE_EXCLUDED_WORDS.some((word) => haystack.includes(word))) return false
+  if (/(^|[^a-z])es([^a-z]|$)/.test(haystack)) return false
+  if (name.includes('nasi') || category.includes('nasi')) return true
+  return RICE_PACKAGE_WORDS.some((word) => name.includes(word))
+}
+
+function hasRiceVariant(item) {
+  return (item.variants || []).some(
+    (variant) => String(variant.name || '').trim().toLowerCase() === 'nasi',
+  )
 }
 
 function emptyVariant() {
@@ -154,6 +188,7 @@ export default function AdminPage() {
 
   const [menuSearch, setMenuSearch] = useState('')
   const [menuCategory, setMenuCategory] = useState('all')
+  const [installingRice, setInstallingRice] = useState(false)
   const [menuForm, setMenuForm] = useState(null)
   const [menuFormError, setMenuFormError] = useState('')
   const [savingMenu, setSavingMenu] = useState(false)
@@ -1038,6 +1073,45 @@ export default function AdminPage() {
     }
   }
 
+  // Pasang Varian Nasi massal: popup konfirmasi menampilkan daftar
+  // kandidat persis yang akan dikirim; backend memeriksa ulang dan
+  // melewati yang tidak aman. Pemasangan ulang aman (idempoten) dan
+  // grup varian lain tidak diubah.
+  function handleInstallRiceVariant() {
+    const candidates = menu.filter(isRiceVariantCandidate)
+    if (candidates.length === 0) {
+      setNotice('Tidak ada menu kandidat varian Nasi (menu aktif bernama/kategori nasi atau paket ayam/bebek/ikan/sate/lele).')
+      return
+    }
+    const list = candidates
+      .map((item, index) => `${index + 1}. ${item.name}${hasRiceVariant(item) ? ' (sudah ada, dirapikan bila perlu)' : ''}`)
+      .join('\n')
+    setConfirmDialog({
+      title: 'Pasang Varian Nasi?',
+      message: `${candidates.length} menu ini mendapat pilihan Nasi Biasa (+¥0, default) dan Nasi Uduk (+¥100):\n${list}\nVarian lain yang sudah ada tidak diubah.`,
+      confirmLabel: `Ya, pasang ke ${candidates.length} menu`,
+      run: async () => {
+        setInstallingRice(true)
+        setActionError('')
+        try {
+          const result = await installRiceVariant(candidates.map((item) => item.id))
+          setMenu(await getAdminMenu())
+          const skipped = result.skipped?.length || 0
+          setNotice(
+            `Varian Nasi terpasang di ${result.applied} menu ` +
+            `(baru ${result.created}, dirapikan ${result.updated}, sudah benar ${result.unchanged}` +
+            `${skipped ? `, dilewati ${skipped}` : ''}). ` +
+            'Pelanggan/kasir sekarang bisa memilih Nasi Uduk +¥100.',
+          )
+        } catch (err) {
+          showError(err)
+        } finally {
+          setInstallingRice(false)
+        }
+      },
+    })
+  }
+
   async function handleDeleteMenu(item) {
     setConfirmDialog({
       title: `Nonaktifkan menu ${item.name}?`,
@@ -1773,6 +1847,19 @@ export default function AdminPage() {
             </section>
             <section className="admin-card">
               <h2>Daftar Menu ({visibleMenu.length})</h2>
+              <p className="admin-muted admin-small">
+                Pasang pilihan Nasi Biasa (+¥0, default) / Nasi Uduk (+¥100) ke menu nasi dan
+                paket lauk sekaligus. Daftar kandidat ditampilkan dulu untuk dikonfirmasi;
+                menu bakso/mie/bubur/minuman tidak ikut dan varian lain tidak diubah.
+              </p>
+              <button
+                type="button"
+                className="admin-login-button"
+                onClick={handleInstallRiceVariant}
+                disabled={installingRice}
+              >
+                {installingRice ? 'Memasang Varian Nasi…' : 'Pasang Varian Nasi'}
+              </button>
               <label className="admin-field">
                 <span>Cari menu</span>
                 <input type="search" value={menuSearch} onChange={(e) => setMenuSearch(e.target.value)} placeholder="Nama atau deskripsi" />

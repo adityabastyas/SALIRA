@@ -518,6 +518,18 @@ export function updateMenu(id, patch) {
   })
 }
 
+// Pasang varian Nasi (Nasi Biasa +¥0 default, Nasi Uduk +¥100) ke
+// banyak menu sekaligus — admin saja. Backend yang menjaga keamanan:
+// hanya menu aktif, menu bakso/mie/bubur/minuman dilewati, grup varian
+// lain utuh, dan pemasangan ulang idempoten. Jawaban:
+// {applied, created, updated, unchanged, skipped:[{menu_id,name,reason}]}.
+export function installRiceVariant(menuIds) {
+  return staffRequest('/api/menu/rice-variant', {
+    method: 'POST',
+    body: JSON.stringify({ menu_ids: menuIds }),
+  })
+}
+
 // Nonaktifkan menu (soft delete backend: is_active=0, data pesanan
 // lama tetap utuh). Aktifkan lagi lewat updateMenu dengan is_active: true.
 export function deleteMenu(id) {

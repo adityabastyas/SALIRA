@@ -1191,3 +1191,18 @@
   .cashier-bill-item-actions { gap: 10px; }
   .cashier-bill-sticky-footer { flex-direction: column; align-items: stretch; }
 }
+
+/* 28 Des: modal varian Tambah Makanan di atas picker wide, dan label
+   NASI UDUK ditegaskan di kasir. */
+.cashier-modal-overlay--top { z-index: 90; }
+.cashier-variant-uduk {
+  display: inline-block;
+  background: #7c2d12;
+  color: #fff;
+  border-radius: 6px;
+  padding: 1px 7px;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}

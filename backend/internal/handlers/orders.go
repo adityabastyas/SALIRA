@@ -428,47 +428,14 @@ func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKit
 			}
 		}
 
-		unitPrice := menu.Price
-		var variantList []map[string]any
-		seenOption := map[int64]bool{}
-		seenGroup := map[int64]bool{}
-		for _, optID := range item.optionIDs() {
-			if seenOption[optID] {
-				continue // option_id berulang tidak dihitung berkali-kali
-			}
-			seenOption[optID] = true
-			var opt struct {
-				VariantID   int64
-				VariantName string
-				OptionName  string
-				Delta       int
-				MenuID      int64
-			}
-			err := tx.QueryRow(
-				`SELECT v.id, v.name, vo.name, vo.price_delta, v.menu_id
-				 FROM variant_options vo JOIN variants v ON v.id = vo.variant_id
-				 WHERE vo.id = ?`, optID,
-			).Scan(&opt.VariantID, &opt.VariantName, &opt.OptionName, &opt.Delta, &opt.MenuID)
-			if err == sql.ErrNoRows {
-				return nil, fmt.Errorf("varian tidak ditemukan (option id %d)", optID)
-			} else if err != nil {
-				return nil, err
-			}
-			if opt.MenuID != item.MenuID {
-				return nil, fmt.Errorf("varian %s bukan varian dari %s", opt.OptionName, menu.Name)
-			}
-			if seenGroup[opt.VariantID] {
-				return nil, fmt.Errorf("varian %s hanya boleh dipilih satu", opt.VariantName)
-			}
-			seenGroup[opt.VariantID] = true
-			unitPrice += opt.Delta
-			variantList = append(variantList, map[string]any{
-				"variant": opt.VariantName, "option": opt.OptionName, "price_delta": opt.Delta,
-			})
+		// Varian: validasi + delta + snapshot, termasuk default
+		// Nasi Biasa bila grup Nasi ada tapi tidak dipilih (lihat
+		// resolveVariantOptionsTx). Nasi Uduk menambah ¥100.
+		delta, variantList, err := resolveVariantOptionsTx(tx, item.MenuID, menu.Name, item.optionIDs())
+		if err != nil {
+			return nil, err
 		}
-		if variantList == nil {
-			variantList = []map[string]any{}
-		}
+		unitPrice := menu.Price + delta
 		if unitPrice < 0 {
 			return nil, fmt.Errorf("varian membuat harga %s negatif", menu.Name)
 		}

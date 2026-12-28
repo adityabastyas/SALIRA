@@ -280,6 +280,8 @@ func registerRoutes(mux *http.ServeMux, srv *handlers.Server) {
 	mux.HandleFunc("PATCH /api/tables/{id}", adminOnly(srv.UpdateTable))
 	mux.HandleFunc("DELETE /api/tables/{id}", adminOnly(srv.DeleteTable))
 	mux.HandleFunc("POST /api/menu", adminOnly(srv.CreateMenu))
+	// Pasang varian Nasi (Biasa +0 / Uduk +100) massal ke menu kandidat.
+	mux.HandleFunc("POST /api/menu/rice-variant", adminOnly(srv.InstallRiceVariant))
 	mux.HandleFunc("PUT /api/menu/{id}", adminOnly(srv.UpdateMenu))
 	mux.HandleFunc("DELETE /api/menu/{id}", adminOnly(srv.DeleteMenu))
 	mux.HandleFunc("PATCH /api/menu/{id}/stock", adminOnly(srv.UpdateStock))
