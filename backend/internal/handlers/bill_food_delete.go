@@ -6,6 +6,15 @@ package handlers
 // hanya tagihan belum lunas, dan dapur diberi tahu lewat SSE
 // (bill_updated + order_status/order_created dari kerangka koreksi).
 
+// SAKLAR Tambah Makanan kasir -> dapur.
+// Default OFF (31 Des 2026): pelanggan yang tambah lewat kasir biasanya
+// sudah mau bayar/pulang, jadi tambahan TIDAK diteruskan ke dapur:
+// tidak tampil kartu dapur, tidak bunyi, tidak print tiket. Item tetap
+// masuk tagihan + audit koreksi. Mau ON lagi nanti: ubah false -> true
+// di sini DAN TAMBAH_MAKANAN_KE_DAPUR di frontend/src/api/features.js,
+// lalu deploy frontend+backend. Kodingan dapurnya tetap utuh.
+const tambahMakananKeDapur = false
+
 import (
 	"database/sql"
 	"encoding/json"
@@ -202,8 +211,9 @@ func (b addBillFoodBody) normalizedLines() ([]addBillFoodLine, string) {
 // Body {items:[{menu_id,qty,note?,variant_option_ids?},...], idempotency_key, reason?}.
 // Varian divalidasi seperti pesanan biasa (Nasi Uduk +¥100, tanpa
 // pilihan nasi = default Nasi Biasa) dan snapshot-nya masuk dapur.
-// Makanan masuk sebagai order baru status "baru" (masuk dapur/tiket
-// seperti pesanan manual kasir), pajak standar mengikuti snapshot
+// Makanan masuk sebagai order tersendiri; saklar tambahMakananKeDapur
+// menentukan status 'siap' tanpa dapur (OFF) atau 'baru' ke dapur (ON).
+// Pajak standar mengikuti snapshot
 // tagihan, stok berkurang atomik, audit per makanan.
 func (s *Server) AddBillFoodByTable(w http.ResponseWriter, r *http.Request) {
 	if tableID, ok := s.resolveBillTableID(w, r); ok {
@@ -310,12 +320,18 @@ func (s *Server) addBillFood(w http.ResponseWriter, r *http.Request, tableID int
 			if err != nil {
 				return nil, err
 			}
+			// Saklar OFF: langsung 'siap' (tidak masuk antrian dapur)
+			// + suppress_ticket. ON: 'baru' seperti pesanan biasa.
+			addStatus, suppress := "siap", 1
+			if tambahMakananKeDapur {
+				addStatus, suppress = "baru", 0
+			}
 			res, err := tx.Exec(
 				`INSERT INTO orders(bill_code, table_id, source, status, subtotal, tax_percent, tax_enabled,
 					tax_amount, total, note, created_at, tax_breakdown_json, tax_included, suppress_ticket)
-				 VALUES(?, ?, 'kasir_manual', 'baru', ?, ?, ?, ?, ?, '', ?, ?, ?, 1)`,
-				billCode, tableID, subtotal, percent, boolInt(latest.TaxEnabled),
-				taxAmount, total, nowStr(), breakdownJSON(groups), boolInt(latest.TaxIncluded))
+				 VALUES(?, ?, 'kasir_manual', ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)`,
+				billCode, tableID, addStatus, subtotal, percent, boolInt(latest.TaxEnabled),
+				taxAmount, total, nowStr(), breakdownJSON(groups), boolInt(latest.TaxIncluded), suppress)
 			if err != nil {
 				return nil, err
 			}

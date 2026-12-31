@@ -45,6 +45,11 @@ func TestMejaTerkunciKasirTetapBisaTambahEdit(t *testing.T) {
 	if n := f.count(t, "SELECT COUNT(*) FROM orders WHERE table_id = 1 AND suppress_ticket = 1"); n != 1 {
 		t.Fatalf("tambahan kasir harus suppress_ticket (tanpa print tiket), dapat %d", n)
 	}
+	// Saklar dapur OFF: tambahan langsung 'siap', tidak masuk antrian
+	// dapur (tidak tampil/bunyi/print), tapi tetap di tagihan+audit.
+	if n := f.count(t, "SELECT COUNT(*) FROM orders WHERE table_id = 1 AND suppress_ticket = 1 AND status = 'siap'"); n != 1 {
+		t.Fatalf("tambahan kasir harus status siap tanpa dapur, dapat %d", n)
+	}
 	if n := f.count(t, "SELECT COUNT(*) FROM bill_corrections WHERE action = 'add_menu_item' AND new_name = 'Sosis'"); n != 1 {
 		t.Fatalf("audit tambah sosis harus ada, dapat %d", n)
 	}

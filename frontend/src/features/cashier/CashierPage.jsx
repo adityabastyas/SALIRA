@@ -42,6 +42,7 @@ import {
 } from '../../api/client.js'
 import { playOrderSound, unlockSound } from '../../api/sound.js'
 import { isTicketSuppressed, printKitchenTicket, printReceipt, printShopReceipt, printTabehodaiReceipt } from '../../api/print.js'
+import { TAMBAH_MAKANAN_KE_DAPUR } from '../../api/features.js'
 import { getBridgeStatus } from '../../api/bridge.js'
 import { photoForMenu } from '../../api/menuPhotos.js'
 import { CorrectionsList, HistoryDetailView, isVoidedLine, signedYen } from '../../components/BillAudit.jsx'
@@ -1030,7 +1031,7 @@ export default function CashierPage() {
       setBillFoodOpen(false)
       applyBill(bill,
         `${lines.length} jenis makanan (${billFoodCartQty} pcs, ${formatYen(billFoodCartSubtotal)}) ` +
-        `masuk tagihan Meja ${bill.table_number} dan dikirim ke dapur. ` +
+        `masuk tagihan Meja ${bill.table_number}${TAMBAH_MAKANAN_KE_DAPUR ? ' dan dikirim ke dapur' : ''}. ` +
         `Total sekarang ${formatYen(bill.total)}. Isi uang dibayar lagi sesuai total baru.`)
       try { setMenu(await getMenu()) } catch { /* makanan sudah tercatat */ }
     } catch (err) {

@@ -549,9 +549,10 @@ func (s *Server) executeBillCorrections(
 	if len(drafts) > 0 && drafts[0].orderID != nil {
 		if o, err := s.getOrder(*drafts[0].orderID); err == nil {
 			o.RoutingMode = s.routingMode()
-			if action == "add_menu_item" {
-				// Makanan tambahan = order baru: dapur/kasir menerima
-				// seperti pesanan masuk (bunyi + tiket antrean kasir).
+			if action == "add_menu_item" && tambahMakananKeDapur {
+				// Saklar ON saja: makanan tambahan diteruskan ke dapur
+				// seperti pesanan masuk (bunyi + tiket). OFF: hanya
+				// bill_updated di atas, dapur tidak diberi tahu.
 				s.Broker.Publish("order_created", o)
 			} else if action == "replace_item" || action == "remove_item" {
 				// Dapur diberi tahu item ditukar/dihapus (void).

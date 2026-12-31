@@ -15,6 +15,7 @@ import {
 } from '../../api/client.js'
 import { KITCHEN_SOUND_MS, playOrderSound, unlockSound } from '../../api/sound.js'
 import { isTicketSuppressed, printKitchenTicket } from '../../api/print.js'
+import { TAMBAH_MAKANAN_KE_DAPUR } from '../../api/features.js'
 import { getBridgeStatus } from '../../api/bridge.js'
 import './KitchenPage.css'
 
@@ -214,6 +215,8 @@ export default function KitchenPage() {
             (o) =>
               o.status !== 'siap' &&
               o.routing_mode !== 'kasir' &&
+              // Saklar OFF: tambahan kasir tidak bunyi/tidak print dapur.
+              (TAMBAH_MAKANAN_KE_DAPUR || !isTicketSuppressed(o)) &&
               !previousOrderIds.current.has(o.id),
           )
       const freshIds = freshOrders.map((o) => o.id)
@@ -297,6 +300,8 @@ export default function KitchenPage() {
     // itemnya batal ikut disembunyikan dari layar dapur.
     const list = orders.filter(
       (o) => o.status !== 'siap' && o.routing_mode !== 'kasir' &&
+        // Saklar OFF: kartu tambahan kasir tidak tampil di dapur.
+        (TAMBAH_MAKANAN_KE_DAPUR || !isTicketSuppressed(o)) &&
         (o.items || []).some((item) => item.line_status !== 'voided' && item.status !== 'voided'),
     )
     // Pesanan baru dulu, lalu yang sedang dimasak; di dalam tiap status
