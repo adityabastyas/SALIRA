@@ -1086,7 +1086,7 @@ export default function CustomerPage() {
             <div className="modal-head">
               <h2>{modalMenu.name}</h2>
               <button type="button" className="modal-close" onClick={closeModal} aria-label="Tutup">
-                ×
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" fill="none" /></svg>
               </button>
             </div>
             {(modalMenu.variants || []).length > 0 && (
@@ -1107,9 +1107,7 @@ export default function CustomerPage() {
                     <span>
                       <strong>{variant.options[0].name}</strong>
                       <span className="variant-option-price">
-                        {formatYen(modalMenu.price + variant.options[0].price_delta)}
-                        {variant.options[0].price_delta !== 0 &&
-                          ` (${variant.options[0].price_delta > 0 ? '+' : ''}${formatYen(variant.options[0].price_delta)})`}
+                        {variant.options[0].price_delta >= 0 ? '+' : '−'}{formatYen(Math.abs(variant.options[0].price_delta))}
                       </span>
                     </span>
                   </label>
@@ -1126,9 +1124,7 @@ export default function CustomerPage() {
                       />
                       <strong>{option.name}</strong>
                       <span className="variant-option-price">
-                        {formatYen(modalMenu.price + option.price_delta)}
-                        {option.price_delta !== 0 &&
-                          ` (${option.price_delta > 0 ? '+' : ''}${formatYen(option.price_delta)})`}
+                        {option.price_delta >= 0 ? '+' : '−'}{formatYen(Math.abs(option.price_delta))}
                       </span>
                     </label>
                   ))
@@ -1160,7 +1156,7 @@ export default function CustomerPage() {
                 >
                   −
                 </button>
-                <span>{modalQty}</span>
+                <span className="qty-value">{modalQty}</span>
                 <button
                   type="button"
                   aria-label="Tambah jumlah"

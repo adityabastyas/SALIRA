@@ -573,7 +573,7 @@ export default function CashierPage() {
           .filter(
             (o) =>
               !printedSet.has(o.id) &&
-              o.routing_mode !== 'kasir' &&
+              o.routing_mode !== 'kasir' && o.source !== 'kasir_tambah' &&
               (o.status === 'baru' || o.status === 'dimasak') &&
               (o.items || []).some((item) => !isVoidedLine(item)),
           )
@@ -607,7 +607,7 @@ export default function CashierPage() {
     // Tiket mode satu printer mencakup pesanan manual kasir juga,
     // jadi daftarnya dihitung sebelum id ditandai terlihat.
     const ticketFresh = allOrders.filter(
-      (o) => !seenOrderIdsRef.current.has(o.id) && o.routing_mode !== 'kasir' &&
+      (o) => !seenOrderIdsRef.current.has(o.id) && o.routing_mode !== 'kasir' && o.source !== 'kasir_tambah' &&
         (o.items || []).some((item) => !isVoidedLine(item)),
     )
     allOrders.forEach((o) => seenOrderIdsRef.current.add(o.id))

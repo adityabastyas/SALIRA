@@ -1013,3 +1013,10 @@
 .variant-option--selected { border-color: var(--orange); background: #fff3e4; }
 .edit-variant-button { border: 1px solid var(--line); background: var(--surface2); border-radius: 999px; padding: 7px 10px; font-weight: 700; cursor: pointer; }
 .add-to-cart-button:disabled { opacity: .55; cursor: not-allowed; }
+
+/* Modal rapi: silang SVG tengah persis, stepper simetris sejajar. */
+.modal-close { padding: 0; }
+.modal-close svg { display: block; }
+.qty-stepper { display: grid; grid-template-columns: 44px 34px 44px; align-items: center; justify-items: center; gap: 4px; flex: 0 0 auto; }
+.qty-stepper button { padding: 0; width: 44px; height: 44px; font-size: 24px; }
+.qty-value { min-width: 34px; text-align: center; font-size: 22px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }

@@ -304,7 +304,7 @@ func (s *Server) addBillFood(w http.ResponseWriter, r *http.Request, tableID int
 			res, err := tx.Exec(
 				`INSERT INTO orders(bill_code, table_id, source, status, subtotal, tax_percent, tax_enabled,
 					tax_amount, total, note, created_at, tax_breakdown_json, tax_included)
-				 VALUES(?, ?, 'kasir_manual', 'baru', ?, ?, ?, ?, ?, '', ?, ?, ?)`,
+				 VALUES(?, ?, 'kasir_tambah', 'baru', ?, ?, ?, ?, ?, '', ?, ?, ?)`,
 				billCode, tableID, subtotal, percent, boolInt(latest.TaxEnabled),
 				taxAmount, total, nowStr(), breakdownJSON(groups), boolInt(latest.TaxIncluded))
 			if err != nil {
