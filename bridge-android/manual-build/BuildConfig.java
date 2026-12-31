@@ -9,6 +9,6 @@ public final class BuildConfig {
     public static final boolean DEBUG = true;
     public static final String APPLICATION_ID = "id.salira.bridge";
     public static final String BUILD_TYPE = "debug";
-    public static final int VERSION_CODE = 20;
-    public static final String VERSION_NAME = "2.0.0";
+    public static final int VERSION_CODE = 21;
+    public static final String VERSION_NAME = "2.1.0";
 }

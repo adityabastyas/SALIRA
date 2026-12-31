@@ -368,6 +368,7 @@ function bridgeTicketPayload(order, opts) {
     printed_at_label: printTimeLabel(),
     note: order.note ? String(order.note) : '',
     kick_drawer: false,
+    suppress_ticket: false,
     cut: true,
     formatted_amounts: {
       subtotal: formatYen(total),
@@ -499,7 +500,18 @@ async function tryBridgeThenBrowser(payload, browserFallback, bridgeOnly = false
 
 // Tiket dapur: coba bridge dulu, fallback ke cetak browser.
 // opts: {manual?: bool} — manual=true untuk tombol "Cetak tiket".
+export function isTicketSuppressed(order) {
+  const v = order?.suppress_ticket
+  return v === true || v === 1 || v === '1' || v === 'true'
+}
+
 export function printKitchenTicket(order, opts = {}) {
+  // Pengaman pusat: Tambah Makanan kasir (suppress_ticket) tidak
+  // pernah masuk bridge/browser print, dari layar mana pun dan
+  // termasuk tombol manual. Struk bayar jalur terpisah, tetap normal.
+  if (isTicketSuppressed(order)) {
+    return Promise.resolve({ method: 'none', ok: true, suppressed: true })
+  }
   const payload = bridgeTicketPayload(order, opts)
   return tryBridgeThenBrowser(
     payload,

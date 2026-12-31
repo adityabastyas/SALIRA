@@ -14,7 +14,7 @@ import {
   updateOrderStatus,
 } from '../../api/client.js'
 import { KITCHEN_SOUND_MS, playOrderSound, unlockSound } from '../../api/sound.js'
-import { printKitchenTicket } from '../../api/print.js'
+import { isTicketSuppressed, printKitchenTicket } from '../../api/print.js'
 import { getBridgeStatus } from '../../api/bridge.js'
 import './KitchenPage.css'
 
@@ -224,7 +224,7 @@ export default function KitchenPage() {
       // Cetak otomatis untuk tiap pesanan yang benar-benar baru.
       // Cetak hanya kalau saklar utama dan printer dapur sama-sama ON.
       for (const order of freshOrders) {
-        if (!order.suppress_ticket && settingsData.printer_enabled && settingsData.kitchen_printer_enabled && (settingsData.ticket_print_mode || 'gabung') === 'dapur') {
+        if (!isTicketSuppressed(order) && settingsData.printer_enabled && settingsData.kitchen_printer_enabled && (settingsData.ticket_print_mode || 'gabung') === 'dapur') {
           void printKitchenTicket(order).then(applyPrintResult)
         }
       }
@@ -343,6 +343,10 @@ export default function KitchenPage() {
   }
 
   function handlePrintTicket(order) {
+    if (isTicketSuppressed(order)) {
+      setPrintNotice('Pesanan tambahan kasir ini memang tanpa tiket dapur.')
+      return
+    }
     // Cetak manual menghormati saklar yang sama dengan cetak otomatis:
     // kalau printer dapur nonaktif, tidak ada yang dicetak.
     if (!(settings?.printer_enabled && settings?.kitchen_printer_enabled && (settings?.ticket_print_mode || 'gabung') === 'dapur')) {
@@ -616,14 +620,16 @@ export default function KitchenPage() {
                       {busy ? 'Menyimpan…' : 'Siap'}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="print-button"
-                    disabled={busy}
-                    onClick={() => handlePrintTicket(order)}
-                  >
-                    Cetak tiket
-                  </button>
+                  {!isTicketSuppressed(order) && (
+                    <button
+                      type="button"
+                      className="print-button"
+                      disabled={busy}
+                      onClick={() => handlePrintTicket(order)}
+                    >
+                      Cetak tiket
+                    </button>
+                  )}
                   {order.status === 'baru' && (
                     <button
                       type="button"

@@ -576,7 +576,7 @@ func (s *Server) getOrderQ(q queryer, id int64) (*Order, error) {
 		return nil, err
 	}
 	o.TaxEnabled = taxEnabledInt == 1
-	o.SuppressTicket = suppressTicketInt == 1
+	o.SuppressTicket = suppressTicketInt != 0
 	// Mode tersimpan terbaca dari angka: pajak ada tapi total =
 	// subtotal berarti harga sudah termasuk pajak.
 	o.TaxIncluded = taxIncludedInt == 1 || (o.TaxAmount > 0 && o.Total == o.Subtotal)

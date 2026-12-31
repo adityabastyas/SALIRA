@@ -41,7 +41,7 @@ import {
   updatePrinterSettings,
 } from '../../api/client.js'
 import { playOrderSound, unlockSound } from '../../api/sound.js'
-import { printKitchenTicket, printReceipt, printShopReceipt, printTabehodaiReceipt } from '../../api/print.js'
+import { isTicketSuppressed, printKitchenTicket, printReceipt, printShopReceipt, printTabehodaiReceipt } from '../../api/print.js'
 import { getBridgeStatus } from '../../api/bridge.js'
 import { photoForMenu } from '../../api/menuPhotos.js'
 import { CorrectionsList, HistoryDetailView, isVoidedLine, signedYen } from '../../components/BillAudit.jsx'
@@ -573,7 +573,7 @@ export default function CashierPage() {
           .filter(
             (o) =>
               !printedSet.has(o.id) &&
-              o.routing_mode !== 'kasir' && !o.suppress_ticket &&
+              o.routing_mode !== 'kasir' && !isTicketSuppressed(o) &&
               (o.status === 'baru' || o.status === 'dimasak') &&
               (o.items || []).some((item) => !isVoidedLine(item)),
           )
@@ -607,7 +607,7 @@ export default function CashierPage() {
     // Tiket mode satu printer mencakup pesanan manual kasir juga,
     // jadi daftarnya dihitung sebelum id ditandai terlihat.
     const ticketFresh = allOrders.filter(
-      (o) => !seenOrderIdsRef.current.has(o.id) && o.routing_mode !== 'kasir' && !o.suppress_ticket &&
+      (o) => !seenOrderIdsRef.current.has(o.id) && o.routing_mode !== 'kasir' && !isTicketSuppressed(o) &&
         (o.items || []).some((item) => !isVoidedLine(item)),
     )
     allOrders.forEach((o) => seenOrderIdsRef.current.add(o.id))

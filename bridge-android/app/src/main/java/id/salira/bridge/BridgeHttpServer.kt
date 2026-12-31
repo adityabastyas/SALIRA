@@ -201,6 +201,11 @@ class BridgeHttpServer(
                 JSONObject().put("error", "invalid_payload")
                     .put("detail", "job_id/kind/bill_code wajib dan body harus JSON valid.").toString())
         }
+        if (payload.kind == "ticket" && payload.suppressTicket) {
+            return Triple(200, "OK",
+                JSONObject().put("status", "suppressed").put("printed", false)
+                    .put("job_id", payload.jobId).toString())
+        }
         if (payload.kind != "receipt" && payload.kind != "ticket") {
             return Triple(400, "Bad Request",
                 JSONObject().put("error", "invalid_payload").put("detail", "kind harus receipt atau ticket.").toString())
