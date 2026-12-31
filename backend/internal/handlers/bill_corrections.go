@@ -30,6 +30,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -441,6 +442,7 @@ func (s *Server) executeBillCorrections(
 		if he, ok := err.(*httpError); ok {
 			writeError(w, he.status, he.msg)
 		} else {
+			log.Printf("koreksi tagihan %s meja %d gagal: %v", action, tableID, err)
 			writeError(w, http.StatusInternalServerError, "gagal mengedit tagihan")
 		}
 		return
@@ -501,6 +503,7 @@ func (s *Server) executeBillCorrections(
 					return
 				}
 			}
+			log.Printf("audit koreksi %s meja %d gagal: %v", action, tableID, err)
 			writeError(w, http.StatusInternalServerError, "gagal menyimpan audit koreksi")
 			return
 		}
@@ -534,6 +537,7 @@ func (s *Server) executeBillCorrections(
 	resp["duplicate"] = false
 	snapshot, _ := json.Marshal(resp)
 	if _, err := tx.Exec("UPDATE bill_corrections SET response_json = ? WHERE id = ?", string(snapshot), correctionIDs[0]); err != nil {
+		log.Printf("audit koreksi %s meja %d gagal: %v", action, tableID, err)
 		writeError(w, http.StatusInternalServerError, "gagal menyimpan audit koreksi")
 		return
 	}

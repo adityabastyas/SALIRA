@@ -224,7 +224,7 @@ export default function KitchenPage() {
       // Cetak otomatis untuk tiap pesanan yang benar-benar baru.
       // Cetak hanya kalau saklar utama dan printer dapur sama-sama ON.
       for (const order of freshOrders) {
-        if (order.source !== 'kasir_tambah' && settingsData.printer_enabled && settingsData.kitchen_printer_enabled && (settingsData.ticket_print_mode || 'gabung') === 'dapur') {
+        if (!order.suppress_ticket && settingsData.printer_enabled && settingsData.kitchen_printer_enabled && (settingsData.ticket_print_mode || 'gabung') === 'dapur') {
           void printKitchenTicket(order).then(applyPrintResult)
         }
       }

@@ -34,24 +34,25 @@ type OrderItem struct {
 }
 
 type Order struct {
-	ID           int64         `json:"id"`
-	BillCode     string        `json:"bill_code"`
-	TableID      int64         `json:"table_id"`
-	TableNumber  int           `json:"table_number"`
-	Source       string        `json:"source"`
-	Status       string        `json:"status"`
-	Subtotal     int           `json:"subtotal"`
-	TaxPercent   int           `json:"tax_percent"`
-	TaxEnabled   bool          `json:"tax_enabled"`
-	TaxAmount    int           `json:"tax_amount"`
-	TaxIncluded  bool          `json:"tax_included"`
-	TaxBreakdown []db.TaxGroup `json:"tax_breakdown"`
-	Total        int           `json:"total"`
-	Note         string        `json:"note"`
-	CreatedAt    string        `json:"created_at"`
-	PaidAt       *string       `json:"paid_at"`
-	RoutingMode  string        `json:"routing_mode"`
-	Items        []OrderItem   `json:"items"`
+	ID             int64         `json:"id"`
+	BillCode       string        `json:"bill_code"`
+	TableID        int64         `json:"table_id"`
+	TableNumber    int           `json:"table_number"`
+	Source         string        `json:"source"`
+	Status         string        `json:"status"`
+	Subtotal       int           `json:"subtotal"`
+	TaxPercent     int           `json:"tax_percent"`
+	TaxEnabled     bool          `json:"tax_enabled"`
+	TaxAmount      int           `json:"tax_amount"`
+	TaxIncluded    bool          `json:"tax_included"`
+	TaxBreakdown   []db.TaxGroup `json:"tax_breakdown"`
+	Total          int           `json:"total"`
+	Note           string        `json:"note"`
+	CreatedAt      string        `json:"created_at"`
+	PaidAt         *string       `json:"paid_at"`
+	RoutingMode    string        `json:"routing_mode"`
+	SuppressTicket bool          `json:"suppress_ticket"`
+	Items          []OrderItem   `json:"items"`
 }
 
 // Input item pesanan dari pelanggan/kasir.
@@ -351,6 +352,28 @@ func (s *Server) createOrder(body createOrderInput, source string, sendToKitchen
 	return nil, false, fmt.Errorf("gagal membuat bill_code unik, coba lagi")
 }
 
+// nextBillCodeTx mencari bill_code SLR-<meja>-NNN yang belum dipakai.
+// COUNT(*)+1 saja tidak cukup: sesudah baris History dihapus, hitungan
+// turun dan kode berikutnya bentrok UNIQUE dengan order yang masih ada
+// (gagal generik di kasir). Mulai dari count+1 lalu maju sampai bebas.
+func nextBillCodeTx(tx txQueryer, tableID int64, tableNumber int) (string, error) {
+	var count int
+	if err := tx.QueryRow("SELECT COUNT(*) FROM orders WHERE table_id = ?", tableID).Scan(&count); err != nil {
+		return "", err
+	}
+	for n := count + 1; n < count+10000; n++ {
+		code := fmt.Sprintf("SLR-%d-%03d", tableNumber, n)
+		var exists int
+		if err := tx.QueryRow("SELECT COUNT(*) FROM orders WHERE bill_code = ?", code).Scan(&exists); err != nil {
+			return "", err
+		}
+		if exists == 0 {
+			return code, nil
+		}
+	}
+	return "", fmt.Errorf("gagal membuat bill_code unik, coba lagi")
+}
+
 func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKitchen bool, cfg taxConfig, hash string) (*Order, error) {
 	tx, err := s.DB.Begin()
 	if err != nil {
@@ -370,17 +393,18 @@ func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKit
 	if tableActive != 1 {
 		return nil, fmt.Errorf("meja sudah dinonaktifkan, pilih meja aktif")
 	}
-	// Meja yang sudah Selesai dikunci untuk pesanan pelanggan sampai
-	// kasir melunasi atau membuka kuncinya. Pesanan manual kasir tetap
-	// boleh masuk (staf yang mengoreksi), dan pesanan itu membuka kunci.
+	// Kunci dua tingkat: meja Selesai terkunci untuk pelanggan QR,
+	// tetapi kasir/admin tetap boleh menambah/mengoreksi selama belum
+	// lunas TANPA membuka kunci pelanggan.
 	if tableFinished == 1 && source == "customer" {
 		return nil, fmt.Errorf("meja sudah selesai, bayar di kasir dulu untuk memesan lagi")
 	}
 
 	// 2. Nomor bill: SLR-<nomor meja>-<urutan pesanan meja itu, 3 digit>.
-	var count int
-	_ = tx.QueryRow("SELECT COUNT(*) FROM orders WHERE table_id = ?", body.TableID).Scan(&count)
-	billCode := fmt.Sprintf("SLR-%d-%03d", tableNumber, count+1)
+	billCode, err := nextBillCodeTx(tx, body.TableID, tableNumber)
+	if err != nil {
+		return nil, err
+	}
 
 	// 3. Hitung harga tiap item + cek stok + validasi varian.
 	type preparedItem struct {
@@ -495,20 +519,25 @@ func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKit
 		}
 	}
 
-	// 5. Meja jadi terisi; pesanan yang lolos sampai sini (termasuk pesanan
-	// manual kasir) membuka kunci Selesai kalau meja itu sempat terkunci.
+	// 5. Meja jadi terisi. Tambahan kasir pada tagihan berjalan tidak
+	// membuka kunci Selesai pelanggan; hanya tagihan yang benar-benar
+	// baru memulai keadaan tidak terkunci.
 	// Tagihan yang benar-benar baru (tidak ada order aktif dan tidak
 	// ada barang toko aktif) memulai sesi tagihan bersih, supaya
 	// koreksi/barang toko tamu sebelumnya tidak ikut terbawa.
 	var activeOrders, activeShopItems int
 	_ = tx.QueryRow("SELECT COUNT(*) FROM orders WHERE table_id = ? AND status IN ('baru','dimasak','siap')", body.TableID).Scan(&activeOrders)
 	_ = tx.QueryRow("SELECT COUNT(*) FROM bill_shop_items WHERE table_id = ? AND status = 'active'", body.TableID).Scan(&activeShopItems)
-	if activeOrders == 0 && activeShopItems == 0 {
+	if activeOrders <= 1 && activeShopItems == 0 {
 		if _, err := tx.Exec("UPDATE tables SET bill_session_id = NULL WHERE id = ?", body.TableID); err != nil {
 			return nil, err
 		}
 	}
-	if _, err := tx.Exec("UPDATE tables SET status = 'terisi', finished = 0 WHERE id = ?", body.TableID); err != nil {
+	finished := tableFinished
+	if activeOrders <= 1 && activeShopItems == 0 {
+		finished = 0
+	}
+	if _, err := tx.Exec("UPDATE tables SET status = 'terisi', finished = ? WHERE id = ?", finished, body.TableID); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -535,18 +564,19 @@ func (s *Server) getOrder(id int64) (*Order, error) { return s.getOrderQ(s.DB, i
 
 func (s *Server) getOrderQ(q queryer, id int64) (*Order, error) {
 	var o Order
-	var taxEnabledInt, taxIncludedInt int
+	var taxEnabledInt, taxIncludedInt, suppressTicketInt int
 	var breakdownRaw string
 	err := q.QueryRow(
 		`SELECT o.id, o.bill_code, o.table_id, t.number, o.source, o.status, o.subtotal,
-		        o.tax_percent, o.tax_enabled, o.tax_amount, o.total, o.note, o.created_at, o.paid_at, o.tax_breakdown_json, o.tax_included
+		        o.tax_percent, o.tax_enabled, o.tax_amount, o.total, o.note, o.created_at, o.paid_at, o.tax_breakdown_json, o.tax_included, o.suppress_ticket
 		 FROM orders o JOIN tables t ON t.id = o.table_id WHERE o.id = ?`, id,
 	).Scan(&o.ID, &o.BillCode, &o.TableID, &o.TableNumber, &o.Source, &o.Status,
-		&o.Subtotal, &o.TaxPercent, &taxEnabledInt, &o.TaxAmount, &o.Total, &o.Note, &o.CreatedAt, &o.PaidAt, &breakdownRaw, &taxIncludedInt)
+		&o.Subtotal, &o.TaxPercent, &taxEnabledInt, &o.TaxAmount, &o.Total, &o.Note, &o.CreatedAt, &o.PaidAt, &breakdownRaw, &taxIncludedInt, &suppressTicketInt)
 	if err != nil {
 		return nil, err
 	}
 	o.TaxEnabled = taxEnabledInt == 1
+	o.SuppressTicket = suppressTicketInt == 1
 	// Mode tersimpan terbaca dari angka: pajak ada tapi total =
 	// subtotal berarti harga sudah termasuk pajak.
 	o.TaxIncluded = taxIncludedInt == 1 || (o.TaxAmount > 0 && o.Total == o.Subtotal)

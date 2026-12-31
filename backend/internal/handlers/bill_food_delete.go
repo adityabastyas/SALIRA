@@ -212,6 +212,13 @@ func (s *Server) AddBillFoodByTable(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) addBillFood(w http.ResponseWriter, r *http.Request, tableID int64, anchorStatus string) {
+	// Database lama: pastikan kolom suppress_ticket ada sebelum insert.
+	// Source tetap 'kasir_manual' (CHECK lama hanya customer/kasir_manual);
+	// penanda tanpa print adalah kolom ini, bukan source baru.
+	if err := db.EnsureSuppressTicketColumn(s.DB); err != nil {
+		writeError(w, http.StatusInternalServerError, "gagal menyiapkan database tambah makanan")
+		return
+	}
 	var body addBillFoodBody
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -295,16 +302,18 @@ func (s *Server) addBillFood(w http.ResponseWriter, r *http.Request, tableID int
 			groups, taxAmount, total := db.CalcTaxGroups(
 				[]db.TaxGroup{{RateType: "standard", Percent: percent, Subtotal: subtotal}},
 				latest.TaxEnabled, !latest.TaxIncluded)
-			var tableNumber, count int
+			var tableNumber int
 			if err := tx.QueryRow("SELECT number FROM tables WHERE id = ?", tableID).Scan(&tableNumber); err != nil {
 				return nil, err
 			}
-			_ = tx.QueryRow("SELECT COUNT(*) FROM orders WHERE table_id = ?", tableID).Scan(&count)
-			billCode := fmt.Sprintf("SLR-%d-%03d", tableNumber, count+1)
+			billCode, err := nextBillCodeTx(tx, tableID, tableNumber)
+			if err != nil {
+				return nil, err
+			}
 			res, err := tx.Exec(
 				`INSERT INTO orders(bill_code, table_id, source, status, subtotal, tax_percent, tax_enabled,
-					tax_amount, total, note, created_at, tax_breakdown_json, tax_included)
-				 VALUES(?, ?, 'kasir_tambah', 'baru', ?, ?, ?, ?, ?, '', ?, ?, ?)`,
+					tax_amount, total, note, created_at, tax_breakdown_json, tax_included, suppress_ticket)
+				 VALUES(?, ?, 'kasir_manual', 'baru', ?, ?, ?, ?, ?, '', ?, ?, ?, 1)`,
 				billCode, tableID, subtotal, percent, boolInt(latest.TaxEnabled),
 				taxAmount, total, nowStr(), breakdownJSON(groups), boolInt(latest.TaxIncluded))
 			if err != nil {
@@ -365,7 +374,9 @@ func (s *Server) addBillFood(w http.ResponseWriter, r *http.Request, tableID int
 				})
 				rowBefore = rowAfter
 			}
-			if _, err := tx.Exec("UPDATE tables SET status = 'terisi', finished = 0 WHERE id = ?", tableID); err != nil {
+			// Tambahan kasir tidak membuka kunci Selesai pelanggan:
+			// finished dipertahankan sampai lunas/dibuka manual.
+			if _, err := tx.Exec("UPDATE tables SET status = 'terisi' WHERE id = ?", tableID); err != nil {
 				return nil, err
 			}
 			return drafts, nil

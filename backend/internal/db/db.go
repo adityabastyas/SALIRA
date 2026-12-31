@@ -118,7 +118,21 @@ func ensureColumn(conn *sql.DB, table, column, alterSQL string) error {
 		return nil
 	}
 	_, err = conn.Exec(stmt)
+	// Balapan dua proses/start bersamaan: kolom sudah ditambah pihak
+	// lain bukan kegagalan migrasi.
+	if err != nil && strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+		return nil
+	}
 	return err
+}
+
+// EnsureSuppressTicketColumn memastikan kolom penanda tanpa-tiket ada
+// di database lama. Dipanggil saat start DAN sebelum Tambah Makanan,
+// supaya backend yang ter-deploy tanpa restart penuh / database yang
+// belum termigrasi tidak gagal insert hanya karena kolom ini belum ada.
+func EnsureSuppressTicketColumn(conn *sql.DB) error {
+	return ensureColumn(conn, "orders", "suppress_ticket",
+		"ALTER TABLE orders ADD COLUMN suppress_ticket INTEGER NOT NULL DEFAULT 0")
 }
 
 func truncate(s string, n int) string {
@@ -377,6 +391,12 @@ func EnsurePromoCancelHistorySchema(conn *sql.DB, migrationSQL string) error {
 // disalin apa adanya. Aman dijalankan setiap start: kalau definisi
 // tabel sudah memuat aksi baru, tidak melakukan apa-apa.
 func EnsureBillFoodDeleteSchema(conn *sql.DB) error {
+	// Tambah Makanan kasir tidak mencetak tiket dapur. Penanda kolom,
+	// bukan source baru, karena CHECK source orders lama hanya
+	// menerima customer/kasir_manual.
+	if err := EnsureSuppressTicketColumn(conn); err != nil {
+		return err
+	}
 	var definition string
 	err := conn.QueryRow(
 		"SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'bill_corrections'").Scan(&definition)

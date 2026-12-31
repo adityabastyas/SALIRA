@@ -573,7 +573,7 @@ export default function CashierPage() {
           .filter(
             (o) =>
               !printedSet.has(o.id) &&
-              o.routing_mode !== 'kasir' && o.source !== 'kasir_tambah' &&
+              o.routing_mode !== 'kasir' && !o.suppress_ticket &&
               (o.status === 'baru' || o.status === 'dimasak') &&
               (o.items || []).some((item) => !isVoidedLine(item)),
           )
@@ -607,7 +607,7 @@ export default function CashierPage() {
     // Tiket mode satu printer mencakup pesanan manual kasir juga,
     // jadi daftarnya dihitung sebelum id ditandai terlihat.
     const ticketFresh = allOrders.filter(
-      (o) => !seenOrderIdsRef.current.has(o.id) && o.routing_mode !== 'kasir' && o.source !== 'kasir_tambah' &&
+      (o) => !seenOrderIdsRef.current.has(o.id) && o.routing_mode !== 'kasir' && !o.suppress_ticket &&
         (o.items || []).some((item) => !isVoidedLine(item)),
     )
     allOrders.forEach((o) => seenOrderIdsRef.current.add(o.id))
@@ -1956,11 +1956,12 @@ export default function CashierPage() {
                   {selectedBill.finished && (
                     <>
                       <p className="cashier-alert cashier-alert--warning" role="status">
-                        Pelanggan meja ini sudah menekan Selesai &amp; Bayar
-                        di Kasir: meja terkunci dan tidak bisa menerima
-                        pesanan baru sampai tagihan ini lunas. Kalau
-                        pelanggan salah tekan dan masih mau pesan, buka
-                        kuncinya di bawah ini.
+                        Pelanggan sudah Selesai &amp; Bayar di Kasir:
+                        QR pelanggan terkunci, tetapi kasir tetap bisa
+                        Tambah Makanan, Tambah Barang Toko, dan Edit
+                        selama belum lunas, tanpa membuka kunci. Buka
+                        kunci hanya kalau pelanggan mau pesan lagi
+                        lewat QR.
                       </p>
                       <button
                         type="button"
