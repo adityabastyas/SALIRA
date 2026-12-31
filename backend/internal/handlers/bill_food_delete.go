@@ -6,15 +6,6 @@ package handlers
 // hanya tagihan belum lunas, dan dapur diberi tahu lewat SSE
 // (bill_updated + order_status/order_created dari kerangka koreksi).
 
-// SAKLAR Tambah Makanan kasir -> dapur.
-// Default OFF (31 Des 2026): pelanggan yang tambah lewat kasir biasanya
-// sudah mau bayar/pulang, jadi tambahan TIDAK diteruskan ke dapur:
-// tidak tampil kartu dapur, tidak bunyi, tidak print tiket. Item tetap
-// masuk tagihan + audit koreksi. Mau ON lagi nanti: ubah false -> true
-// di sini DAN TAMBAH_MAKANAN_KE_DAPUR di frontend/src/api/features.js,
-// lalu deploy frontend+backend. Kodingan dapurnya tetap utuh.
-const tambahMakananKeDapur = false
-
 import (
 	"database/sql"
 	"encoding/json"
@@ -26,6 +17,15 @@ import (
 
 	"salira-backend/internal/db"
 )
+
+// SAKLAR Tambah Makanan kasir -> dapur.
+// Default OFF (31 Des 2026): pelanggan yang tambah lewat kasir biasanya
+// sudah mau bayar/pulang, jadi tambahan TIDAK diteruskan ke dapur:
+// tidak tampil kartu dapur, tidak bunyi, tidak print tiket. Item tetap
+// masuk tagihan + audit koreksi. Mau ON lagi nanti: ubah false -> true
+// di sini DAN TAMBAH_MAKANAN_KE_DAPUR di frontend/src/api/features.js,
+// lalu deploy frontend+backend. Kodingan dapurnya tetap utuh.
+const tambahMakananKeDapur = false
 
 // --- Hapus item menu dari tagihan ---
 
