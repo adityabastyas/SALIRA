@@ -39,6 +39,7 @@ import {
   staffEventsUrl,
   unlockTable,
   updatePrinterSettings,
+  updateStock,
 } from '../../api/client.js'
 import { playOrderSound, unlockSound } from '../../api/sound.js'
 import { isTicketSuppressed, printKitchenTicket, printReceipt, printShopReceipt, printTabehodaiReceipt } from '../../api/print.js'
@@ -1402,6 +1403,14 @@ export default function CashierPage() {
 
   // --- Pesanan manual: modal varian, sama polanya dengan pelanggan ---
 
+  async function handleToggleStockHabis(item) {
+    const habis = item.stock === 0
+    try {
+      await updateStock(item.id, habis ? -1 : 0)
+      setMenu(await getMenu())
+    } catch (err) { if (!handleAuthError(err)) setPrinterMessage(err.message) }
+  }
+
   function openManualModal(item, target = 'manual') {
     if (item.stock === 0) return
     setModalTarget(target)
@@ -2282,8 +2291,8 @@ export default function CashierPage() {
               ) : (
                 <div className="cashier-manual-grid">
                   {filteredMenu.map((item) => (
+                    <div key={item.id} className="cashier-manual-card-wrap">
                     <button
-                      key={item.id}
                       type="button"
                       className="cashier-manual-card"
                       disabled={!canManual || item.stock === 0}
@@ -2303,6 +2312,10 @@ export default function CashierPage() {
                         {formatYen(item.price)}
                       </span>
                     </button>
+                    <button type="button" className={item.stock === 0 ? 'cashier-stock-toggle cashier-stock-toggle--tersedia' : 'cashier-stock-toggle'} onClick={() => handleToggleStockHabis(item)}>
+                      {item.stock === 0 ? 'Tersedia lagi' : 'Stok Habis'}
+                    </button>
+                    </div>
                   ))}
                 </div>
               )}

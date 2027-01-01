@@ -40,6 +40,7 @@ import {
   updateMenu,
   updatePrinterSettings,
   updateSettings,
+  updateStock,
   unlockTable,
   updateTable,
   uploadMenuPhoto,
@@ -1131,6 +1132,16 @@ export default function AdminPage() {
     })
   }
 
+  async function handleToggleStockHabis(item) {
+    const habis = item.stock === 0
+    setActionError('')
+    try {
+      await updateStock(item.id, habis ? -1 : 0)
+      setMenu(await getAdminMenu())
+      setNotice(habis ? `Menu ${item.name} tersedia lagi.` : `Menu ${item.name} ditandai HABIS, pelanggan tidak bisa pesan.`)
+    } catch (err) { showError(err) }
+  }
+
   async function handleToggleMenuActive(item) {
     setConfirmDialog({
       title: item.is_active ? `Nonaktifkan menu ${item.name}?` : `Aktifkan lagi menu ${item.name}?`,
@@ -1898,6 +1909,9 @@ export default function AdminPage() {
                         <div className="admin-row-actions">
                           <button type="button" onClick={() => startEditMenu(item)}>
                             Ubah
+                          </button>
+                          <button type="button" onClick={() => handleToggleStockHabis(item)}>
+                            {item.stock === 0 ? 'Tersedia lagi' : 'Stok Habis'}
                           </button>
                           <button type="button" onClick={() => handleToggleMenuActive(item)}>
                             {item.is_active ? 'Nonaktifkan' : 'Aktifkan lagi'}

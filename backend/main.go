@@ -213,6 +213,7 @@ func registerRoutes(mux *http.ServeMux, srv *handlers.Server) {
 	mux.HandleFunc("DELETE /api/categories/{id}", adminOnly(srv.DeleteCategory))
 	mux.HandleFunc("GET /api/menu", srv.ListMenu)
 	mux.HandleFunc("POST /api/orders", srv.CreateOrder)
+	mux.HandleFunc("POST /api/orders/{id}/customer-cancel", srv.CustomerCancelOrder)
 
 	// Staf (admin + kasir): dapur, kasir, pengaturan.
 	mux.HandleFunc("GET /api/me", staff(srv.Me))
@@ -284,7 +285,7 @@ func registerRoutes(mux *http.ServeMux, srv *handlers.Server) {
 	mux.HandleFunc("POST /api/menu/rice-variant", adminOnly(srv.InstallRiceVariant))
 	mux.HandleFunc("PUT /api/menu/{id}", adminOnly(srv.UpdateMenu))
 	mux.HandleFunc("DELETE /api/menu/{id}", adminOnly(srv.DeleteMenu))
-	mux.HandleFunc("PATCH /api/menu/{id}/stock", adminOnly(srv.UpdateStock))
+	mux.HandleFunc("PATCH /api/menu/{id}/stock", staff(srv.UpdateStock))
 	mux.HandleFunc("GET /api/users", adminOnly(srv.ListUsers))
 	mux.HandleFunc("POST /api/users", adminOnly(srv.CreateUser))
 	mux.HandleFunc("PATCH /api/users/{id}", adminOnly(srv.UpdateUser))

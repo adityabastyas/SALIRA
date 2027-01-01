@@ -627,7 +627,7 @@ func (s *Server) DeleteMenu(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// PATCH /api/menu/{id}/stock — admin. Body: {stock}
+// PATCH /api/menu/{id}/stock — admin/kasir. Body: {stock}; 0=habis, -1=tersedia/tidak dilacak. Hanya menu resto, stok toko tidak disentuh.
 func (s *Server) UpdateStock(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
@@ -641,7 +641,19 @@ func (s *Server) UpdateStock(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_, _ = s.DB.Exec("UPDATE menu_items SET stock = ? WHERE id = ?", body.Stock, id)
+	if body.Stock < -1 {
+		writeError(w, http.StatusBadRequest, "stok tidak valid")
+		return
+	}
+	res, err := s.DB.Exec("UPDATE menu_items SET stock = ? WHERE id = ?", body.Stock, id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "stok gagal diubah")
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		writeError(w, http.StatusNotFound, "menu tidak ditemukan")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 

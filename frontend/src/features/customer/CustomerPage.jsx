@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { createOrder, persistentIdemKey, clearIdemKey, finishTable, formatYen, getCategories, getMenu, getTableOrders, verifyTable, getPublicSettings } from '../../api/client.js'
+import { createOrder, cancelCustomerOrder, persistentIdemKey, clearIdemKey, finishTable, formatYen, getCategories, getMenu, getTableOrders, verifyTable, getPublicSettings } from '../../api/client.js'
 import MenuPhoto from '../../components/MenuPhoto.jsx'
 import NotFoundPage from '../../components/NotFoundPage.jsx'
 import StaffNavbar from '../../components/StaffNavbar.jsx'
@@ -36,6 +36,30 @@ function routingLabel(mode) {
   if (mode === 'dapur') return 'Diteruskan ke dapur'
   if (mode === 'kasir') return 'Diteruskan ke kasir'
   return 'Diteruskan ke dapur dan kasir'
+}
+
+// Rapikan spasi deskripsi hanya untuk tampilan, data tidak diubah:
+// "Bakso Kecil , Tahu ,Mie" tampil "Bakso Kecil, Tahu, Mie".
+function cleanDesc(text) {
+  return (text || '').replace(/\s+,/g, ',').replace(/,(\S)/g, ', $1').replace(/\s+/g, ' ').trim()
+}
+
+// Status pesanan untuk pelanggan: jelas, bukan kode dapur.
+function orderStatusLabel(order) {
+  if (order.status === 'baru') return 'Baru masuk · menunggu dapur'
+  if (order.status === 'dimasak') return 'Sedang dimasak'
+  if (order.status === 'siap') return 'Siap · sudah disajikan'
+  if (order.status === 'batal') return 'Dibatalkan · tidak ditagih'
+  if (order.status === 'lunas') return 'Sudah dibayar'
+  return order.status
+}
+
+// Sisa detik batal gratis pelanggan (60 detik sejak terkirim).
+function cancelSecondsLeft(order, nowMs) {
+  if (order.status !== 'baru' || order.source === 'kasir_manual') return 0
+  const created = Date.parse(order.created_at || '')
+  if (!Number.isFinite(created)) return 0
+  return Math.max(0, Math.ceil((created + 60000 - nowMs) / 1000))
 }
 
 function stockLabel(menu) {
@@ -132,6 +156,18 @@ export default function CustomerPage() {
   // pelanggan tidak langsung berhadapan dengan tombol Selesai & Bayar
   // di Kasir dan salah tekan padahal masih mau pesan lagi.
   const [orderSentDialog, setOrderSentDialog] = useState(null)
+  // Hak pelanggan: konfirmasi sebelum kirim, kosongkan keranjang,
+  // batal 60 detik sesudah kirim.
+  const [showSendDialog, setShowSendDialog] = useState(false)
+  const [showClearCartDialog, setShowClearCartDialog] = useState(false)
+  const [cancelOrderTarget, setCancelOrderTarget] = useState(null)
+  const [cancellingOrder, setCancellingOrder] = useState(false)
+  const [cancelError, setCancelError] = useState('')
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  useEffect(() => {
+    const t = window.setInterval(() => setNowMs(Date.now()), 1000)
+    return () => window.clearInterval(t)
+  }, [])
 
   // Sheet untuk HP: dibuka dari tombol Keranjang/Tagihan di kanan atas
   // header (selalu terlihat) atau bar bawah, supaya checkout dan total
@@ -279,6 +315,8 @@ export default function CustomerPage() {
             const merged = {
               ...o,
               status: latest.status,
+              created_at: latest.created_at ?? o.created_at,
+              source: latest.source ?? o.source,
               items: latest.items ?? o.items,
               subtotal: latest.subtotal ?? o.subtotal,
               tax_amount: latest.tax_amount ?? o.tax_amount,
@@ -298,7 +336,7 @@ export default function CustomerPage() {
         // Biarkan tagihan lama; interval berikutnya mencoba lagi.
       }
     }
-    const timer = window.setInterval(refreshStatuses, 20000)
+    const timer = window.setInterval(refreshStatuses, 5000)
     return () => {
       stopped = true
       window.clearInterval(timer)
@@ -525,6 +563,7 @@ export default function CustomerPage() {
   }
 
   async function checkout() {
+    setShowSendDialog(false)
     if (!table || cart.length === 0 || checkingOut) return
     setCheckingOut(true)
     setCheckoutError('')
@@ -571,6 +610,23 @@ export default function CustomerPage() {
     }
   }
 
+  async function cancelPlacedOrder() {
+    if (!cancelOrderTarget || cancellingOrder) return
+    setCancellingOrder(true)
+    setCancelError('')
+    try {
+      const updated = await cancelCustomerOrder(cancelOrderTarget.id, tableKey)
+      setPlacedOrders((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)))
+      setCancelOrderTarget(null)
+      try { setMenu(await getMenu()) } catch { /* batal sudah tercatat */ }
+    } catch (err) {
+      setCancelOrderTarget(null)
+      setCancelError(err.message || 'Gagal membatalkan, tanya staf ya.')
+    } finally {
+      setCancellingOrder(false)
+    }
+  }
+
   function maxQtyFor(menuItem) {
     return menuItem.stock >= 0 ? Math.max(1, menuItem.stock) : 99
   }
@@ -584,6 +640,9 @@ export default function CustomerPage() {
         <p className="muted">Keranjang masih kosong. Pilih menu untuk mulai memesan.</p>
       ) : (
         <>
+          <p className="cart-unsent" role="status">
+            Belum terkirim ke dapur. Masih bisa diubah atau dikosongkan.
+          </p>
           <ul className="cart-list">
             {cart.map((line) => (
               <li key={line.key} className="cart-line">
@@ -649,9 +708,17 @@ export default function CustomerPage() {
             type="button"
             className="checkout-button"
             disabled={checkingOut || maintenance}
-            onClick={checkout}
+            onClick={() => setShowSendDialog(true)}
           >
-            {maintenance ? 'Belum bisa memesan' : checkingOut ? 'Mengirim pesanan…' : `Checkout · ${cartCount} item`}
+            {maintenance ? 'Belum bisa memesan' : checkingOut ? 'Mengirim pesanan…' : `Kirim ke dapur · ${cartCount} item · ${formatYen(cartSubtotal)}`}
+          </button>
+          <button
+            type="button"
+            className="clear-cart-button"
+            disabled={checkingOut}
+            onClick={() => setShowClearCartDialog(true)}
+          >
+            Kosongkan keranjang
           </button>
         </>
       )}
@@ -666,6 +733,9 @@ export default function CustomerPage() {
         <p className="alert alert--error" role="alert">
           {finishError}
         </p>
+      )}
+      {cancelError && (
+        <p className="alert alert--error" role="alert">{cancelError}</p>
       )}
       {paidCount > 0 && (
         <p className="alert alert--success" role="status">
@@ -702,6 +772,9 @@ export default function CustomerPage() {
                     : 'bill-order'
                 }
               >
+                <span className={`order-status order-status--${order.status}`}>
+                  {orderStatusLabel(order)}
+                </span>
                 <div className="bill-order-head">
                   {order.status === 'batal' || order.status === 'lunas' ? (
                     <strong>
@@ -733,6 +806,17 @@ export default function CustomerPage() {
                     {' · '}
                     {routingLabel(order.routing_mode)}
                   </span>
+                )}
+                {cancelSecondsLeft(order, nowMs) > 0 ? (
+                  <button
+                    type="button"
+                    className="cancel-order-button"
+                    onClick={() => setCancelOrderTarget(order)}
+                  >
+                    Batalkan pesanan · sisa {cancelSecondsLeft(order, nowMs)} detik
+                  </button>
+                ) : (order.status === 'baru' || order.status === 'dimasak') && (
+                  <p className="muted small">Mau batal? Tanya staf ya.</p>
                 )}
                 <ul className="bill-items">
                   {(order.items || []).filter((item) => item.line_status !== 'voided' && item.status !== 'voided').map((item) => (
@@ -964,12 +1048,15 @@ export default function CustomerPage() {
               ) : (
                 <div className="menu-grid">
                   {filteredMenu.map((item) => (
-                    <article key={item.id} className="menu-card">
-                      <MenuPhoto menu={item} />
+                    <article key={item.id} className={item.stock === 0 ? 'menu-card menu-card--habis' : 'menu-card'}>
+                      <div className="menu-photo-wrap">
+                        <MenuPhoto menu={item} />
+                        {item.stock === 0 && <span className="stiker-habis">HABIS</span>}
+                      </div>
                       <div className="menu-card-body">
                         <span className="category-chip">{item.category}</span>
                         <h3>{item.name}</h3>
-                        <p className="menu-desc">{item.description}</p>
+                        <p className="menu-desc">{cleanDesc(item.description)}</p>
                         <p className="menu-stock">{stockLabel(item)}</p>
                         <div className="menu-card-foot">
                           <strong className="menu-price">{formatYen(item.price)}</strong>
@@ -1133,7 +1220,7 @@ export default function CustomerPage() {
             ))}
 
             <MenuPhoto menu={modalMenu} />
-            <p className="muted">{modalMenu.description}</p>
+            <p className="muted modal-desc">{cleanDesc(modalMenu.description)}</p>
 
             <label className="field">
               <span>Catatan untuk item ini (opsional)</span>
@@ -1180,6 +1267,40 @@ export default function CustomerPage() {
       )}
 
       <ConfirmDialog
+        open={showSendDialog}
+        title="Kirim ke dapur?"
+        message={table ? `Meja ${table.number} · ${cartCount} item · total ${formatYen(cartSubtotal)}.\nSesudah terkirim kamu masih bisa batal gratis 60 detik selama dapur belum mulai masak.` : ''}
+        confirmLabel="Ya, kirim"
+        cancelLabel="Batal"
+        busy={checkingOut}
+        onConfirm={checkout}
+        onCancel={() => setShowSendDialog(false)}
+      />
+
+      <ConfirmDialog
+        open={showClearCartDialog}
+        title="Kosongkan keranjang?"
+        message={`${cartCount} item di keranjang akan dihapus. Pesanan yang sudah terkirim tidak berubah.`}
+        confirmLabel="Ya, kosongkan"
+        cancelLabel="Batal"
+        danger
+        onConfirm={() => { setCart([]); setCheckoutError(''); setShowClearCartDialog(false) }}
+        onCancel={() => setShowClearCartDialog(false)}
+      />
+
+      <ConfirmDialog
+        open={!!cancelOrderTarget}
+        title="Batalkan pesanan?"
+        message={cancelOrderTarget ? `Pesanan ${cancelOrderTarget.bill_code} total ${formatYen(cancelOrderTarget.total)} akan dibatalkan dan tidak ditagih.` : ''}
+        confirmLabel="Ya, batalkan"
+        cancelLabel="Tidak jadi"
+        danger
+        busy={cancellingOrder}
+        onConfirm={cancelPlacedOrder}
+        onCancel={() => setCancelOrderTarget(null)}
+      />
+
+      <ConfirmDialog
         open={showFinishDialog}
         title="Selesai memesan?"
         message={`Riwayat pesanan di HP ini akan dihapus, termasuk keranjang yang masih ada.\nTagihan di kasir tetap tersimpan — silakan bayar di kasir dengan menyebutkan nomor mejamu.`}
@@ -1193,7 +1314,7 @@ export default function CustomerPage() {
         title="Pesanan terkirim"
         message={
           orderSentDialog
-            ? `Pesanan ${orderSentDialog.bill_code} terkirim (${routingLabel(orderSentDialog.routing_mode)}). Totalnya ${formatYen(orderSentDialog.total)}.\nBayar di kasir setelah selesai makan. Kamu bisa pesan lagi, atau lihat tagihan.`
+            ? `Pesanan ${orderSentDialog.bill_code} terkirim (${routingLabel(orderSentDialog.routing_mode)}). Totalnya ${formatYen(orderSentDialog.total)}.\nBayar di kasir setelah selesai makan. Salah pesan? Batal gratis 60 detik di Tagihan selama dapur belum mulai masak.`
             : ''
         }
         confirmLabel="Lihat Tagihan"

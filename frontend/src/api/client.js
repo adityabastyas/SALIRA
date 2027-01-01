@@ -132,6 +132,14 @@ export function createOrder({ tableId, tableKey, items, note = '', idemKey = '' 
   })
 }
 
+// Batal gratis pelanggan 60 detik sesudah kirim (table_key QR meja).
+export function cancelCustomerOrder(orderId, tableKey) {
+  return request(`/api/orders/${orderId}/customer-cancel`, {
+    method: 'POST',
+    body: JSON.stringify({ table_key: tableKey }),
+  })
+}
+
 // Uang dalam yen, integer (backend tidak memakai float).
 // Pemisah ribuan memakai titik, sesuai contoh yang disetujui: ¥1.000.
 export function formatYen(amount) {

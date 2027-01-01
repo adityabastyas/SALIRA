@@ -90,8 +90,8 @@ type createOrderInput struct {
 
 // POST /api/orders — PUBLIK (tanpa login, pelanggan dari QR meja).
 // Satu checkout = satu order. Satu meja boleh punya banyak order (pesan berkali-kali).
-// Setelah checkout pelanggan TIDAK bisa membatalkan; pembatalan hanya oleh
-// staf selagi status masih "baru" (lihat CancelOrder).
+// Sesudah checkout pelanggan bisa batal gratis 60 detik selagi status
+// masih "baru" (CustomerCancelOrder); sesudah itu lewat staf (CancelOrder).
 // Pesanan pelanggan WAJIB membawa table_key dari QR meja; tanpa kode yang
 // cocok untuk meja itu, pesanan ditolak — mengubah nomor meja di URL saja
 // tidak cukup untuk memesan ke meja lain.
@@ -792,14 +792,69 @@ func (s *Server) UpdateOrderStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 // POST /api/orders/{id}/cancel — admin/kasir, hanya selagi status "baru".
-// Stok yang sudah dikurangi dikembalikan. Pelanggan tidak bisa membatalkan
-// sendiri setelah checkout (tidak ada endpoint publik untuk ini).
+// Stok yang sudah dikurangi dikembalikan.
 func (s *Server) CancelOrder(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "id pesanan tidak valid")
 		return
 	}
+	s.cancelOrder(w, id)
+}
+
+// Hak pelanggan: batal gratis 60 detik sesudah kirim, selagi dapur
+// belum mulai masak (status "baru"). Lewat itu / sudah dimasak: tanya
+// staf, staf yang membatalkan lewat CancelOrder.
+const customerCancelWindow = 60 * time.Second
+
+// POST /api/orders/{id}/customer-cancel — publik dengan table_key QR.
+// Hanya pesanan pelanggan dari meja itu sendiri; kunci meja lain ditolak.
+func (s *Server) CustomerCancelOrder(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "id pesanan tidak valid")
+		return
+	}
+	var body struct {
+		TableKey string `json:"table_key"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var tableNumber int
+	var source, status, createdAt string
+	err = s.DB.QueryRow(`SELECT t.number, o.source, o.status, o.created_at
+		FROM orders o JOIN tables t ON t.id = o.table_id WHERE o.id = ?`, id).
+		Scan(&tableNumber, &source, &status, &createdAt)
+	if err == sql.ErrNoRows {
+		writeError(w, http.StatusNotFound, "pesanan tidak ditemukan")
+		return
+	} else if err != nil {
+		writeError(w, http.StatusInternalServerError, "gagal membaca pesanan")
+		return
+	}
+	if !s.validTableLinkKey(tableNumber, body.TableKey) {
+		writeError(w, http.StatusNotFound, "link meja tidak valid, scan QR di meja")
+		return
+	}
+	if source != "customer" {
+		writeError(w, http.StatusConflict, "pesanan ini hanya bisa dibatalkan lewat staf, tanya staf ya")
+		return
+	}
+	if status != "baru" {
+		writeError(w, http.StatusConflict, "pesanan sudah diproses dapur, mau batal tanya staf ya")
+		return
+	}
+	created, perr := time.Parse(time.RFC3339, createdAt)
+	if perr != nil || time.Since(created) > customerCancelWindow {
+		writeError(w, http.StatusConflict, "waktu batal 60 detik sudah lewat, mau batal tanya staf ya")
+		return
+	}
+	s.cancelOrder(w, id)
+}
+
+func (s *Server) cancelOrder(w http.ResponseWriter, id int64) {
 	tx, err := s.DB.Begin()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "gagal memulai transaksi")
