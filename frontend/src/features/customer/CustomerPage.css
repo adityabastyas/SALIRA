@@ -1246,3 +1246,84 @@
   .phone-head { padding: 16px; }
   .phone-head h1 { font-size: 23px; }
 }
+
+/* === Area scroll keranjang jelas (1 Jan malam) ===
+   Daftar item yang bisa di-scroll diberi latar beda tipis dari kartu
+   putih di sekitarnya, scrollbar selalu terlihat, dan selama masih
+   ada item di bawah: fade di tepi bawah + petunjuk geser. */
+.cart-scroll-area {
+  position: relative;
+  background: #fff3e4;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px 8px 12px 12px;
+  margin-bottom: 12px;
+}
+.cart-scroll-area .cart-list {
+  max-height: min(42dvh, 360px);
+  padding-right: 8px;
+  scrollbar-width: auto;
+  scrollbar-color: #d98a4b #f7e3cc;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.cart-scroll-area .cart-list::-webkit-scrollbar { width: 8px; }
+.cart-scroll-area .cart-list::-webkit-scrollbar-track {
+  background: #f7e3cc;
+  border-radius: 999px;
+}
+.cart-scroll-area .cart-list::-webkit-scrollbar-thumb {
+  background: #d98a4b;
+  border-radius: 999px;
+  border: 2px solid #f7e3cc;
+}
+/* Item terakhir tidak menempel garis putus-putus di tepi bawah */
+.cart-scroll-area .cart-line:last-child { border-bottom: 0; padding-bottom: 2px; }
+/* Fade bawah: item berikutnya kelihatan "kepotong", tanda bisa digeser */
+.cart-scroll-area--hint::after {
+  content: '';
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  bottom: 1px;
+  height: 56px;
+  border-radius: 0 0 13px 13px;
+  background: linear-gradient(to bottom, rgba(255, 243, 228, 0), #fff3e4 78%);
+  pointer-events: none;
+}
+.cart-scroll-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  z-index: 1;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  background: var(--orange-dark);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 800;
+  padding: 6px 12px;
+  border-radius: 999px;
+  box-shadow: 0 4px 14px rgba(194, 65, 12, 0.35);
+  pointer-events: none;
+}
+.cart-scroll-hint-arrow {
+  display: inline-block;
+  animation: cart-scroll-bounce 1.2s ease-in-out infinite;
+}
+@keyframes cart-scroll-bounce {
+  0%, 100% { transform: translateY(-1px); }
+  50% { transform: translateY(2px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cart-scroll-hint-arrow { animation: none; }
+}
+@media (max-width: 560px) {
+  .cart-scroll-area { padding: 10px 6px 10px 10px; border-radius: 12px; }
+  .cart-scroll-area .cart-list { max-height: min(44dvh, 380px); padding-right: 6px; }
+  .cart-scroll-hint { font-size: 12px; padding: 5px 10px; }
+}

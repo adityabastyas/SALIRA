@@ -68,6 +68,47 @@ function stockLabel(menu) {
   return 'Tersedia'
 }
 
+// Area daftar item keranjang yang bisa di-scroll: latar beda tipis,
+// scrollbar terlihat, dan petunjuk "geser" + fade bawah selama masih
+// ada item di bawah yang belum kelihatan. Petunjuk hilang sendiri
+// begitu scroll sampai bawah, dan tidak tampil kalau itemnya sedikit
+// (tidak perlu scroll). Dipakai di sidebar laptop dan sheet HP/tab.
+function CartScrollArea({ itemCount, children }) {
+  const listRef = useRef(null)
+  const [showHint, setShowHint] = useState(false)
+
+  function updateHint() {
+    const el = listRef.current
+    if (!el) return
+    const bisaScroll = el.scrollHeight > el.clientHeight + 4
+    const sudahBawah = el.scrollTop + el.clientHeight >= el.scrollHeight - 8
+    setShowHint(bisaScroll && !sudahBawah)
+  }
+
+  useEffect(() => {
+    updateHint()
+    const el = listRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(updateHint)
+    observer.observe(el)
+    return () => observer.disconnect()
+    // itemCount: isi berubah -> cek lagi masih perlu scroll atau tidak
+  }, [itemCount])
+
+  return (
+    <div className={`cart-scroll-area${showHint ? ' cart-scroll-area--hint' : ''}`}>
+      <ul className="cart-list" ref={listRef} onScroll={updateHint}>
+        {children}
+      </ul>
+      {showHint && (
+        <p className="cart-scroll-hint" aria-hidden="true">
+          <span className="cart-scroll-hint-arrow">↓</span> Geser untuk lihat item lain
+        </p>
+      )}
+    </div>
+  )
+}
+
 export default function CustomerPage() {
   const [tableNumber] = useState(tableNumberFromUrl)
   const [tableKey] = useState(tableKeyFromUrl)
@@ -625,7 +666,7 @@ export default function CustomerPage() {
           <p className="cart-unsent" role="status">
             Belum terkirim ke dapur. Masih bisa diubah atau dikosongkan.
           </p>
-          <ul className="cart-list">
+          <CartScrollArea itemCount={cartCount}>
             {cart.map((line) => (
               <li key={line.key} className="cart-line">
                 <div className="cart-line-main">
@@ -670,7 +711,7 @@ export default function CustomerPage() {
                 </div>
               </li>
             ))}
-          </ul>
+          </CartScrollArea>
           <p className="cart-subtotal">
             Subtotal <strong>{formatYen(cartSubtotal)}</strong>
           </p>
