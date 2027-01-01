@@ -1210,3 +1210,19 @@
 .cashier-manual-card-wrap{display:flex;flex-direction:column;gap:6px}
 .cashier-stock-toggle{border:1px solid #c62828;background:#fff;color:#c62828;border-radius:999px;padding:7px 10px;font-weight:800;cursor:pointer}
 .cashier-stock-toggle--tersedia{border-color:#2e7d32;color:#2e7d32}
+
+/* === Fix bug tampilan 1 Jan: header kasir tidak wrap jelek === */
+.cashier-topbar-inner { flex-wrap: nowrap; padding: 10px 20px; }
+.cashier-brand { flex: 0 0 auto; white-space: nowrap; }
+.cashier-topbar-inner .staff-navbar {
+  flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none; min-width: 0; flex: 1 1 auto;
+}
+.cashier-topbar-inner .staff-navbar::-webkit-scrollbar { display: none; }
+.cashier-user { flex: 0 0 auto; }
+.cashier-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 4px; }
+.cashier-tabs::-webkit-scrollbar { display: none; }
+.cashier-tab { flex: 0 0 auto; white-space: nowrap; }
+@media (max-width: 640px) {
+  .cashier-topbar-inner { display: grid; }
+}

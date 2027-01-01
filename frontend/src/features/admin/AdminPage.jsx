@@ -1895,15 +1895,15 @@ export default function AdminPage() {
               ) : (
                 <ul className="admin-menu-list">
                   {visibleMenu.map((item) => (
-                    <li key={item.id} className="admin-menu-row">
+                    <li key={item.id} className={item.stock === 0 ? 'admin-menu-row admin-menu-row--habis' : 'admin-menu-row'}>
                       <MenuPhoto menu={item} />
                       <div className="admin-menu-main">
                         <strong>
-                          {item.name} {!item.is_active && <span className="admin-chip">Nonaktif</span>}
+                          {item.name} {item.stock === 0 && <span className="admin-chip admin-chip--habis">HABIS</span>} {!item.is_active && <span className="admin-chip">Nonaktif</span>}
                         </strong>
                         <p className="admin-muted admin-small">
                           {item.category} · {formatYen(item.price)} ·{' '}
-                          {item.stock === -1 ? 'Stok tidak dilacak' : item.stock === 0 ? 'Habis' : `Sisa ${item.stock}`}
+                          {item.stock === -1 ? 'Stok tidak dilacak' : item.stock === 0 ? 'Stok habis' : `Sisa ${item.stock}`}
                           {item.variants?.length ? ` · ${item.variants.length} grup varian` : ''}
                         </p>
                         <div className="admin-row-actions">

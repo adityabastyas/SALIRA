@@ -1156,6 +1156,7 @@ export default function CustomerPage() {
                 <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" fill="none" /></svg>
               </button>
             </div>
+            <div className="modal-body">
             {(modalMenu.variants || []).length > 0 && (
               <p className="variant-picker-prompt">Pilih dulu, baru masuk keranjang.</p>
             )}
@@ -1213,6 +1214,10 @@ export default function CustomerPage() {
                 onChange={(e) => setModalNote(e.target.value)}
               />
             </label>
+            {modalMenu.stock > 0 && (
+              <p className="muted small">Stok tersisa {modalMenu.stock} untuk menu ini.</p>
+            )}
+            </div>
 
             <div className="modal-foot">
               <div className="qty-stepper">
@@ -1243,9 +1248,6 @@ export default function CustomerPage() {
                   : `${modalEditingKey ? 'Simpan' : 'Tambah ke keranjang'} · ${formatYen(modalUnitPrice() * modalQty)}`}
               </button>
             </div>
-            {modalMenu.stock > 0 && (
-              <p className="muted small">Stok tersisa {modalMenu.stock} untuk menu ini.</p>
-            )}
           </div>
         </div>
       )}

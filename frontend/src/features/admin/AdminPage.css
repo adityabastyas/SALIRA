@@ -627,3 +627,12 @@
   .admin-promo-fields, .admin-correction-grid, .admin-correction-item { grid-template-columns: 1fr; }
   .admin-popup--wide { max-height: calc(100dvh - 24px - env(safe-area-inset-bottom)); }
 }
+
+/* === Fix bug tampilan 1 Jan: Habis jelas di Admin === */
+.admin-chip--habis {
+  background: #c62828; color: #fff; font-weight: 900;
+  letter-spacing: .5px; padding: 3px 10px;
+}
+.admin-menu-row--habis { border-color: #f0b8b8; background: #fff7f7; }
+.admin-menu-row--habis .menu-photo { filter: grayscale(.8); opacity: .55; }
+.admin-menu-row--habis .admin-menu-main strong { color: #8b1e24; }
