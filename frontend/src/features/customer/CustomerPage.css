@@ -1123,3 +1123,85 @@
   font-weight: 800;
   font-size: 13px;
 }
+
+/* === Fix 1 Jan malam: keranjang tidak vertikal, popup + Tambah, responsive === */
+/* Baris keranjang: nama selalu selebar baris, tombol aksi di baris bawah.
+   Sebelumnya tombol aksi (flex-shrink:0) menekan nama sampai 1 huruf/baris. */
+.cart-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  justify-content: stretch;
+}
+.cart-line-main { min-width: 0; }
+.cart-line-main strong {
+  overflow-wrap: break-word;
+  word-break: normal;
+  line-height: 1.35;
+}
+.cart-line-variant, .cart-line-note, .cart-line-price { overflow-wrap: break-word; }
+.cart-line-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 1;
+  min-width: 0;
+}
+.cart-line-actions > span { min-width: 24px; text-align: center; font-weight: 800; font-variant-numeric: tabular-nums; }
+.cart-list { max-height: min(46dvh, 380px); }
+.cart-sheet { width: min(520px, 100%); }
+.sheet-tabs { min-width: 0; }
+
+/* Popup detail semua menu: harga jelas, Batal selalu ada. */
+.modal-price { margin: 10px 0 0; font-size: 20px; font-weight: 900; color: var(--orange-dark); }
+.modal-cancel-button {
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 12px;
+  padding: 12px 16px;
+  min-height: 48px;
+  font-weight: 800;
+}
+.modal-foot { flex-wrap: wrap; }
+.modal-foot .add-to-cart-button { flex: 1 1 180px; min-height: 48px; }
+.modal { width: min(520px, 100%); }
+.modal-head h2 { min-width: 0; overflow-wrap: break-word; line-height: 1.25; }
+
+/* Bar kategori nempel persis di bawah header: tidak ada celah tempat
+   judul kartu mengintip terpotong saat scroll. */
+.customer-page { --topbar-h: 58px; }
+.category-bar { top: var(--topbar-h); z-index: 9; }
+.menu-grid { scroll-margin-top: calc(var(--topbar-h) + 84px); }
+
+@media (max-width: 1100px) {
+  .cust-layout { grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; }
+}
+@media (max-width: 900px) {
+  .customer-page { --topbar-h: 65px; }
+  .cust-layout { grid-template-columns: minmax(0, 1fr); }
+  .category-bar { top: var(--topbar-h); }
+  .menu-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+}
+@media (max-width: 560px) {
+  .customer-page { --topbar-h: 57px; }
+  .customer-main { padding: 0 12px 96px; }
+  .category-bar { top: var(--topbar-h); padding: 8px 10px; border-radius: 12px; }
+  .menu-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+  .cart-sheet-overlay, .modal-overlay { padding: 10px; }
+  .cart-sheet { padding: 16px; max-height: calc(100dvh - 20px); }
+  .modal { padding: 16px; max-height: calc(100dvh - 20px); }
+  .modal-foot { gap: 8px; }
+  .qty-stepper { grid-template-columns: 44px 32px 44px; }
+  .modal-cancel-button { padding: 12px 14px; }
+  .modal-foot .add-to-cart-button { flex-basis: 160px; }
+  .phone-head { padding: 18px; }
+  .phone-head h1 { font-size: 25px; }
+}
+@media (max-width: 380px) {
+  .modal-foot .add-to-cart-button { flex-basis: 100%; order: 3; }
+  .cart-top-button, .bill-top-button { padding: 7px 8px; font-size: 12px; }
+  .brand { font-size: 18px; }
+}

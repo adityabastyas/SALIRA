@@ -421,29 +421,11 @@ export default function CustomerPage() {
     return (item.variants || []).some((variant) => (variant.options || []).length > 0)
   }
 
-  function addDirect(item) {
-    if (item.stock === 0 || maintenance) return
-    const key = `${item.id}||`
-    const line = {
-      key, menuId: item.id, name: item.name, unitPrice: item.price,
-      qty: 1, note: '', optionIds: [], optionLabels: [], stock: item.stock,
-    }
-    setCart((prev) => {
-      const existing = prev.find((l) => l.key === key)
-      if (!existing) return [...prev, line]
-      const max = line.stock >= 0 ? line.stock : 99
-      return prev.map((l) => l.key === key ? { ...l, qty: Math.min(max, l.qty + 1) } : l)
-    })
-  }
-
   function openModal(item, editingLine = null) {
     if (item.stock === 0) return
-    // Menu tanpa varian langsung masuk keranjang. Menu bervarian wajib
-    // membuka picker dulu dan tidak ada pilihan yang terpilih diam-diam.
-    if (!editingLine && !hasVariants(item)) {
-      addDirect(item)
-      return
-    }
+    // Semua menu membuka popup detail dulu (foto, deskripsi, jumlah,
+    // Batal/Tambah). Menu bervarian wajib memilih varian di popup dan
+    // tidak ada pilihan yang terpilih diam-diam.
     setModalMenu(item)
     setModalEditingKey(editingLine?.key || null)
     setModalQty(editingLine?.qty || 1)
@@ -466,7 +448,7 @@ export default function CustomerPage() {
 
   function editCartLine(line) {
     const item = menu.find((candidate) => candidate.id === line.menuId)
-    if (item && hasVariants(item)) openModal(item, line)
+    if (item) openModal(item, line)
   }
 
   function closeModal() {
@@ -675,11 +657,9 @@ export default function CustomerPage() {
                   >
                     +
                   </button>
-                  {hasVariants(menu.find((item) => item.id === line.menuId) || {}) && (
-                    <button type="button" className="edit-variant-button" onClick={() => editCartLine(line)}>
-                      Ubah varian
-                    </button>
-                  )}
+                  <button type="button" className="edit-variant-button" onClick={() => editCartLine(line)}>
+                    {hasVariants(menu.find((item) => item.id === line.menuId) || {}) ? 'Ubah varian' : 'Ubah'}
+                  </button>
                   <button
                     type="button"
                     className="remove-button"
@@ -1220,7 +1200,8 @@ export default function CustomerPage() {
             ))}
 
             <MenuPhoto menu={modalMenu} />
-            <p className="muted modal-desc">{cleanDesc(modalMenu.description)}</p>
+            <p className="modal-price">{formatYen(modalMenu.price)}</p>
+            <p className="muted modal-desc">{cleanDesc(modalMenu.description) || 'Menu Salira, dibuat segar saat dipesan.'}</p>
 
             <label className="field">
               <span>Catatan untuk item ini (opsional)</span>
@@ -1253,10 +1234,13 @@ export default function CustomerPage() {
                   +
                 </button>
               </div>
+              <button type="button" className="modal-cancel-button" onClick={closeModal}>
+                Batal
+              </button>
               <button type="button" className="add-to-cart-button" disabled={maintenance || !modalSelectionComplete()} onClick={addFromModal}>
                 {!modalSelectionComplete()
                   ? 'Pilih varian dulu'
-                  : `${modalEditingKey ? 'Simpan' : 'Tambah'} · ${formatYen(modalUnitPrice() * modalQty)}`}
+                  : `${modalEditingKey ? 'Simpan' : 'Tambah ke keranjang'} · ${formatYen(modalUnitPrice() * modalQty)}`}
               </button>
             </div>
             {modalMenu.stock > 0 && (
