@@ -4,6 +4,7 @@ import MenuPhoto from '../../components/MenuPhoto.jsx'
 import NotFoundPage from '../../components/NotFoundPage.jsx'
 import StaffNavbar from '../../components/StaffNavbar.jsx'
 import ConfirmDialog from '../../components/ConfirmDialog.jsx'
+import { notePlaceholder } from '../../api/features.js'
 import './CustomerPage.css'
 
 // Tampilan pelanggan: tanpa login, lewat URL /order?table=N&key=K.
@@ -1249,7 +1250,7 @@ export default function CustomerPage() {
               <span>Catatan untuk item ini (opsional)</span>
               <input
                 type="text"
-                placeholder="Contoh: tidak pakai bawang"
+                placeholder={notePlaceholder(modalMenu)}
                 value={modalNote}
                 maxLength={200}
                 onChange={(e) => setModalNote(e.target.value)}

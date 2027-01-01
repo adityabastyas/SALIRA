@@ -43,7 +43,7 @@ import {
 } from '../../api/client.js'
 import { playOrderSound, unlockSound } from '../../api/sound.js'
 import { isTicketSuppressed, printKitchenTicket, printReceipt, printShopReceipt, printTabehodaiReceipt } from '../../api/print.js'
-import { TAMBAH_MAKANAN_KE_DAPUR } from '../../api/features.js'
+import { TAMBAH_MAKANAN_KE_DAPUR, notePlaceholder } from '../../api/features.js'
 import { getBridgeStatus } from '../../api/bridge.js'
 import { photoForMenu } from '../../api/menuPhotos.js'
 import { CorrectionsList, HistoryDetailView, isVoidedLine, signedYen } from '../../components/BillAudit.jsx'
@@ -2853,7 +2853,7 @@ export default function CashierPage() {
               <span>Catatan untuk item ini (opsional)</span>
               <input
                 type="text"
-                placeholder="Contoh: tidak pakai bawang"
+                placeholder={notePlaceholder(modalMenu)}
                 value={modalNote}
                 maxLength={200}
                 onChange={(e) => setModalNote(e.target.value)}
