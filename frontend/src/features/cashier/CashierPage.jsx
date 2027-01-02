@@ -610,6 +610,7 @@ export default function CashierPage() {
     // jadi daftarnya dihitung sebelum id ditandai terlihat.
     const ticketFresh = allOrders.filter(
       (o) => !seenOrderIdsRef.current.has(o.id) && o.routing_mode !== 'kasir' && !isTicketSuppressed(o) &&
+        (o.status === 'baru' || o.status === 'dimasak') &&
         (o.items || []).some((item) => !isVoidedLine(item)),
     )
     allOrders.forEach((o) => seenOrderIdsRef.current.add(o.id))

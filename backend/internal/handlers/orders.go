@@ -225,7 +225,13 @@ func (s *Server) CreateManualOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !duplicate {
-		s.Broker.Publish("order_created", order)
+		if body.SendToKitchen {
+			s.Broker.Publish("order_created", order)
+		} else {
+			// Tidak ke dapur: cukup segarkan tagihan kasir, jangan
+			// picu jalur pesanan baru/tiket dapur.
+			s.Broker.Publish("bill_updated", order)
+		}
 	}
 	writeJSON(w, http.StatusCreated, order)
 }
@@ -542,15 +548,17 @@ func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKit
 		taxIncludedInt = 1
 	}
 	status := "baru"
+	suppressTicket := 0
 	if source == "kasir_manual" && !sendToKitchen {
 		status = "siap" // sudah diantar (dari buku), langsung siap dibayar
+		suppressTicket = 1
 	}
 
 	now := nowStr()
 	res, err := tx.Exec(
-		`INSERT INTO orders(bill_code, table_id, source, status, subtotal, tax_percent, tax_enabled, tax_amount, total, note, created_at, idempotency_key, tax_breakdown_json, tax_included, idempotency_hash)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		billCode, body.TableID, source, status, subtotal, cfg.Percent, taxEnabledInt, taxAmount, total, body.Note, now, nullStr(body.IdemKey), breakdownJSON(groups), taxIncludedInt, hash)
+		`INSERT INTO orders(bill_code, table_id, source, status, subtotal, tax_percent, tax_enabled, tax_amount, total, note, created_at, idempotency_key, tax_breakdown_json, tax_included, idempotency_hash, suppress_ticket)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		billCode, body.TableID, source, status, subtotal, cfg.Percent, taxEnabledInt, taxAmount, total, body.Note, now, nullStr(body.IdemKey), breakdownJSON(groups), taxIncludedInt, hash, suppressTicket)
 	if err != nil {
 		return nil, err
 	}
