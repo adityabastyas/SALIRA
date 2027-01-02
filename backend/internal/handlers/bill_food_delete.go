@@ -316,7 +316,7 @@ func (s *Server) addBillFood(w http.ResponseWriter, r *http.Request, tableID int
 			if err := tx.QueryRow("SELECT number FROM tables WHERE id = ?", tableID).Scan(&tableNumber); err != nil {
 				return nil, err
 			}
-			billCode, err := nextBillCodeTx(tx, tableID, tableNumber)
+			billCode, err := visitBillCodeTx(tx, tableID, tableNumber)
 			if err != nil {
 				return nil, err
 			}

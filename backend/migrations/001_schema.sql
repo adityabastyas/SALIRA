@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS variant_options (
 
 CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    bill_code TEXT NOT NULL UNIQUE,
+    bill_code TEXT NOT NULL,
     table_id INTEGER NOT NULL REFERENCES tables(id),
     source TEXT NOT NULL DEFAULT 'customer' CHECK (source IN ('customer', 'kasir_manual')),
     status TEXT NOT NULL DEFAULT 'baru' CHECK (status IN ('baru', 'dimasak', 'siap', 'lunas', 'batal')),

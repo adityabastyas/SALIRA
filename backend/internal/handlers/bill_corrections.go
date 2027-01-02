@@ -569,7 +569,7 @@ func (s *Server) resolveBillTableCode(w http.ResponseWriter, r *http.Request) (i
 	code := r.PathValue("bill_code")
 	var tableID int64
 	var status string
-	err := s.DB.QueryRow("SELECT table_id, status FROM orders WHERE bill_code = ?", code).Scan(&tableID, &status)
+	err := s.DB.QueryRow("SELECT table_id, status FROM orders WHERE bill_code = ? ORDER BY CASE WHEN status IN ('baru','dimasak','siap') THEN 0 ELSE 1 END, id ASC LIMIT 1", code).Scan(&tableID, &status)
 	if err == sql.ErrNoRows {
 		writeError(w, http.StatusNotFound, "kode tagihan tidak ditemukan")
 		return 0, "", false

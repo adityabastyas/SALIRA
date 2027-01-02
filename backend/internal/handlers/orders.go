@@ -374,6 +374,27 @@ func nextBillCodeTx(tx txQueryer, tableID int64, tableNumber int) (string, error
 	return "", fmt.Errorf("gagal membuat bill_code unik, coba lagi")
 }
 
+// visitBillCodeTx: satu kode SLR per kunjungan meja (gaya Saizeria).
+// Selama masih ada order aktif (belum lunas/batal semua) di meja itu,
+// checkout berikutnya dari HP mana pun, manual kasir, dan Tambah
+// Makanan nempel kode yang sama. Kode baru hanya dibuat kalau tidak
+// ada order aktif: kunjungan sebelumnya sudah lunas atau batal semua.
+// Batch order tetap baris terpisah (dapur, batal 60 detik, edit/hapus
+// per batch tidak berubah), yang disatukan hanya kodenya.
+func visitBillCodeTx(tx txQueryer, tableID int64, tableNumber int) (string, error) {
+	var code string
+	err := tx.QueryRow(
+		"SELECT bill_code FROM orders WHERE table_id = ? AND status IN ('baru','dimasak','siap') ORDER BY id ASC LIMIT 1",
+		tableID).Scan(&code)
+	if err == nil {
+		return code, nil
+	}
+	if err != sql.ErrNoRows {
+		return "", err
+	}
+	return nextBillCodeTx(tx, tableID, tableNumber)
+}
+
 func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKitchen bool, cfg taxConfig, hash string) (*Order, error) {
 	tx, err := s.DB.Begin()
 	if err != nil {
@@ -400,8 +421,9 @@ func (s *Server) createOrderOnce(body createOrderInput, source string, sendToKit
 		return nil, fmt.Errorf("meja sudah selesai, bayar di kasir dulu untuk memesan lagi")
 	}
 
-	// 2. Nomor bill: SLR-<nomor meja>-<urutan pesanan meja itu, 3 digit>.
-	billCode, err := nextBillCodeTx(tx, body.TableID, tableNumber)
+	// 2. Kode kunjungan meja: nempel kode aktif, atau kode baru
+	// SLR-<nomor meja>-NNN kalau kunjungan sebelumnya sudah tutup.
+	billCode, err := visitBillCodeTx(tx, body.TableID, tableNumber)
 	if err != nil {
 		return nil, err
 	}

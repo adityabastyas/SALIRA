@@ -15,7 +15,7 @@ import (
 type Bill struct {
 	TableID             int64            `json:"table_id"`
 	TableNumber         int              `json:"table_number"`
-	BillCode            string           `json:"bill_code"` // kode order terbaru yang belum lunas
+	BillCode            string           `json:"bill_code"` // kode kunjungan meja (satu kode sampai lunas/batal semua)
 	Orders              []*Order         `json:"orders"`
 	ShopItems           []BillShopItem   `json:"shop_items"`  // barang toko aktif sesi ini (removed ada di corrections/History)
 	Corrections         []BillCorrection `json:"corrections"` // audit Edit Tagihan sesi ini
@@ -111,7 +111,9 @@ func (s *Server) computeBillQ(q queryer, tableID int64) (*Bill, error) {
 		bill.Subtotal += o.Subtotal
 		bill.TaxAmount += o.TaxAmount
 		bill.Total += o.Total
-		bill.BillCode = o.BillCode
+		if bill.BillCode == "" {
+			bill.BillCode = o.BillCode
+		}
 		bill.TaxPercent = o.TaxPercent
 		if o.TaxEnabled {
 			bill.TaxEnabled = true
@@ -639,7 +641,7 @@ func (s *Server) PayByBillCode(w http.ResponseWriter, r *http.Request) {
 	code := r.PathValue("bill_code")
 	var tableID int64
 	var status string
-	if err := s.DB.QueryRow("SELECT table_id, status FROM orders WHERE bill_code = ?", code).Scan(&tableID, &status); err == sql.ErrNoRows {
+	if err := s.DB.QueryRow("SELECT table_id, status FROM orders WHERE bill_code = ? ORDER BY CASE WHEN status IN ('baru','dimasak','siap') THEN 0 ELSE 1 END, id ASC LIMIT 1", code).Scan(&tableID, &status); err == sql.ErrNoRows {
 		writeError(w, http.StatusNotFound, "kode tagihan tidak ditemukan")
 		return
 	} else if err != nil {

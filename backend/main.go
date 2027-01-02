@@ -160,6 +160,10 @@ func main() {
 		logger.Error("gagal migrasi struk perusahaan", "error", err)
 		os.Exit(1)
 	}
+	if err := db.EnsureOneBillCodeSchema(conn); err != nil {
+		logger.Error("gagal migrasi satu kode per kunjungan meja", "error", err)
+		os.Exit(1)
+	}
 
 	srv := &handlers.Server{
 		DB:        conn,

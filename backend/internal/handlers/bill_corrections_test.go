@@ -82,6 +82,12 @@ func setupBillEditTest(t *testing.T) *billEditFixture {
 			t.Fatalf("EnsureCompanyReceiptSchema ke-%d: %v", i+1, err)
 		}
 	}
+	// Migrasi 014 satu kode per kunjungan, aman berulang.
+	for i := 0; i < 2; i++ {
+		if err := db.EnsureOneBillCodeSchema(conn); err != nil {
+			t.Fatalf("EnsureOneBillCodeSchema ke-%d: %v", i+1, err)
+		}
+	}
 	if err := db.Seed(conn); err != nil {
 		t.Fatal(err)
 	}

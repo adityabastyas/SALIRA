@@ -470,3 +470,129 @@ func EnsureBillFoodDeleteSchema(conn *sql.DB) error {
 func EnsureCompanyReceiptSchema(conn *sql.DB, migrationSQL string) error {
 	return Migrate(conn, migrationSQL)
 }
+
+// EnsureOneBillCodeSchema (migrasi 014): satu kode SLR per kunjungan
+// meja. bill_code lama UNIQUE per order, jadi batch kedua semeja
+// tidak bisa memakai kode yang sama. SQLite tidak bisa melepas
+// UNIQUE di tempat, jadi tabel orders dibuat ulang tanpa UNIQUE dan
+// seluruh baris + kolom lama disalin apa adanya (data lama, termasuk
+// kunjungan yang masih aktif dengan beberapa kode, tidak diubah;
+// batch berikutnya nempel kode aktif pertama). Indeks orders dibuat
+// ulang, foreign key diperiksa sebelum commit. Aman tiap start:
+// definisi tanpa UNIQUE pada bill_code = tidak melakukan apa-apa.
+func EnsureOneBillCodeSchema(conn *sql.DB) error {
+	var definition string
+	err := conn.QueryRow(
+		"SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'orders'").Scan(&definition)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(definition, "bill_code") || !strings.Contains(strings.ToUpper(definition), "UNIQUE") {
+		return nil
+	}
+	newDefinition := definition
+	for _, variant := range []string{
+		"bill_code TEXT NOT NULL UNIQUE",
+		"bill_code TEXT UNIQUE NOT NULL",
+		"bill_code TEXT UNIQUE",
+	} {
+		newDefinition = strings.Replace(newDefinition, variant,
+			strings.Replace(variant, " UNIQUE", "", 1), 1)
+	}
+	if strings.Contains(strings.ToUpper(newDefinition), "UNIQUE") {
+		return fmt.Errorf("definisi orders tidak dikenali untuk migrasi satu kode: %s", truncate(definition, 120))
+	}
+	newDefinition = strings.Replace(newDefinition, "CREATE TABLE orders", "CREATE TABLE orders_new", 1)
+	newDefinition = strings.Replace(newDefinition, "CREATE TABLE IF NOT EXISTS orders", "CREATE TABLE orders_new", 1)
+
+	rows, err := conn.Query("PRAGMA table_info(orders)")
+	if err != nil {
+		return err
+	}
+	columns := []string{}
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notNull, pk int
+		var dflt any
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		columns = append(columns, name)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(columns) == 0 {
+		return fmt.Errorf("kolom orders kosong untuk migrasi satu kode")
+	}
+	// Indeks eksplisit orders (autoindex UNIQUE tidak punya sql dan
+	// memang harus hilang bersama UNIQUE-nya).
+	idxRows, err := conn.Query(
+		"SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'orders' AND sql IS NOT NULL")
+	if err != nil {
+		return err
+	}
+	indexes := []string{}
+	for idxRows.Next() {
+		var stmt string
+		if err := idxRows.Scan(&stmt); err == nil && stmt != "" {
+			indexes = append(indexes, stmt)
+		}
+	}
+	idxRows.Close()
+	if err := idxRows.Err(); err != nil {
+		return err
+	}
+
+	// Prosedur resmi SQLite untuk rebuild tabel yang dirujuk FK:
+	// foreign_keys dimatikan SEBELUM transaksi, diperiksa lagi
+	// (foreign_key_check) sebelum commit.
+	if _, err := conn.Exec("PRAGMA foreign_keys=OFF"); err != nil {
+		return err
+	}
+	defer conn.Exec("PRAGMA foreign_keys=ON")
+	tx, err := conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	colList := strings.Join(columns, ", ")
+	stmts := []string{
+		newDefinition,
+		"INSERT INTO orders_new(" + colList + ") SELECT " + colList + " FROM orders",
+		"DROP TABLE orders",
+		"ALTER TABLE orders_new RENAME TO orders",
+	}
+	stmts = append(stmts, indexes...)
+	// Urutan AUTOINCREMENT jangan mundur sesudah rebuild.
+	stmts = append(stmts,
+		"DELETE FROM sqlite_sequence WHERE name IN ('orders', 'orders_new')",
+		"INSERT INTO sqlite_sequence(name, seq) SELECT 'orders', COALESCE(MAX(id), 0) FROM orders")
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	fkRows, err := tx.Query("PRAGMA foreign_key_check")
+	if err != nil {
+		return err
+	}
+	violations := 0
+	for fkRows.Next() {
+		violations++
+	}
+	fkRows.Close()
+	if err := fkRows.Err(); err != nil {
+		return err
+	}
+	if violations > 0 {
+		return fmt.Errorf("migrasi satu kode dibatalkan: %d pelanggaran foreign key", violations)
+	}
+	return tx.Commit()
+}

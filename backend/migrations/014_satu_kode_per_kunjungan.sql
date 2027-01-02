@@ -1,0 +1,7 @@
+-- Migrasi 014: satu kode SLR per kunjungan meja (gaya Saizeria).
+-- bill_code tidak lagi UNIQUE per order: batch checkout berikutnya,
+-- HP lain semeja, manual kasir, dan Tambah Makanan memakai kode
+-- kunjungan yang sama sampai lunas/batal semua, lalu kode baru.
+-- Rebuild tabel orders tanpa UNIQUE dijalankan kode Go
+-- db.EnsureOneBillCodeSchema (SQLite tidak bisa melepas UNIQUE di
+-- tempat); file ini dokumentasi, data lama disalin apa adanya.
