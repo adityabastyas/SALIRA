@@ -31,6 +31,21 @@
   font-size: 20px;
 }
 
+/* Banner nomor meja besar di popup kirim pelanggan: nomor meja harus
+   terbaca sekilas sebelum tombol kirim ditekan (guard anti salah meja). */
+.confirm-banner {
+  margin: 4px 0 14px;
+  padding: 16px 12px;
+  border-radius: 16px;
+  background: var(--orange);
+  color: #fff;
+  font-size: 44px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+  text-align: center;
+}
+
 .confirm-message {
   margin: 0;
   color: var(--muted);

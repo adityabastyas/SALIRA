@@ -79,13 +79,18 @@ func (in orderItemInput) optionIDs() []int64 {
 }
 
 type createOrderInput struct {
-	TableID    int64            `json:"table_id"`
-	TableKey   string           `json:"table_key"`
-	Items      []orderItemInput `json:"items"`
-	Note       string           `json:"note"`
-	TaxPercent *int             `json:"tax_percent"`
-	TaxEnabled *bool            `json:"tax_enabled"`
-	IdemKey    string           `json:"idempotency_key"`
+	TableID int64 `json:"table_id"`
+	// TableNumber wajib untuk checkout pelanggan (guard anti salah
+	// meja, lihat checkCustomerTable): nomor meja yang dilihat
+	// pelanggan di URL/popup kirim. Pesanan manual kasir tidak
+	// memakainya (staf sudah login dan memilih meja dari daftar).
+	TableNumber int              `json:"table_number"`
+	TableKey    string           `json:"table_key"`
+	Items       []orderItemInput `json:"items"`
+	Note        string           `json:"note"`
+	TaxPercent  *int             `json:"tax_percent"`
+	TaxEnabled  *bool            `json:"tax_enabled"`
+	IdemKey     string           `json:"idempotency_key"`
 }
 
 // POST /api/orders — PUBLIK (tanpa login, pelanggan dari QR meja).
@@ -94,14 +99,18 @@ type createOrderInput struct {
 // masih "baru" (CustomerCancelOrder); sesudah itu lewat staf (CancelOrder).
 // Pesanan pelanggan WAJIB membawa table_key dari QR meja; tanpa kode yang
 // cocok untuk meja itu, pesanan ditolak — mengubah nomor meja di URL saja
-// tidak cukup untuk memesan ke meja lain.
+// tidak cukup untuk memesan ke meja lain. Checkout juga WAJIB membawa
+// table_number (nomor meja yang ditampilkan ke pelanggan) dan nomor itu
+// harus sama dengan nomor meja dari table_id: tab lama / URL yang berubah
+// di tengah jalan tidak bisa mengirim pesanan ke meja yang berbeda dari
+// yang dilihat pelanggan (guard anti salah meja).
 func (s *Server) CreateOrder(w http.ResponseWriter, r *http.Request) {
 	var body createOrderInput
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.checkTableKey(body.TableID, body.TableKey); err != nil {
+	if err := s.checkCustomerTable(body.TableID, body.TableNumber, body.TableKey); err != nil {
 		status, msg := orderErr(err)
 		writeError(w, status, msg)
 		return
@@ -221,8 +230,33 @@ func (s *Server) CreateManualOrder(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, order)
 }
 
+// checkCustomerTable adalah guard anti salah meja untuk checkout
+// pelanggan: table_number WAJIB dikirim dan harus sama persis dengan
+// nomor meja milik table_id, dan table_key harus kode QR meja itu.
+// Tab versi lama yang belum mengirim table_number ditolak dengan
+// pesan refresh (sesudah refresh, frontend baru mengirimnya), bukan
+// diam-diam diterima ke meja mana pun.
+func (s *Server) checkCustomerTable(tableID int64, tableNumber int, key string) error {
+	if tableID == 0 {
+		return fmt.Errorf("meja tidak ditemukan")
+	}
+	var number int
+	if err := s.DB.QueryRow("SELECT number FROM tables WHERE id = ?", tableID).Scan(&number); err == sql.ErrNoRows {
+		return fmt.Errorf("meja tidak ditemukan")
+	} else if err != nil {
+		return err
+	}
+	if tableNumber != number {
+		return fmt.Errorf("nomor meja tidak cocok, refresh halaman lalu scan QR di meja")
+	}
+	if !s.validTableLinkKey(number, key) {
+		return fmt.Errorf("link meja tidak valid, scan QR di meja")
+	}
+	return nil
+}
+
 // checkTableKey memeriksa kode QR untuk meja (berdasarkan id meja).
-// Dipakai hanya untuk pesanan pelanggan; pesanan manual kasir sudah
+// Dipakai untuk Selesai & Bayar pelanggan; pesanan manual kasir sudah
 // melewati login staf, jadi tidak perlu kode QR.
 func (s *Server) checkTableKey(tableID int64, key string) error {
 	if tableID == 0 {
@@ -254,6 +288,7 @@ func orderErr(err error) (int, string) {
 		strings.Contains(msg, "varian"),
 		strings.Contains(msg, "item kosong"), strings.Contains(msg, "qty"),
 		strings.Contains(msg, "catatan"),
+		strings.Contains(msg, "nomor meja tidak cocok"),
 		strings.Contains(msg, "refresh halaman"):
 		return http.StatusBadRequest, msg
 	default:

@@ -4,9 +4,12 @@ import './ConfirmDialog.css'
 // Popup konfirmasi buatan Salira, pengganti popup konfirmasi bawaan browser.
 // Dipakai untuk semua konfirmasi penting: batalkan pesanan, bayar,
 // nonaktifkan meja/menu/user. Pesan boleh beberapa baris (\n).
+// banner opsional: teks besar mencolok di bawah judul (mis. "MEJA 7"
+// di popup kirim pelanggan, supaya salah meja kelihatan sebelum kirim).
 export default function ConfirmDialog({
   open,
   title,
+  banner = '',
   message,
   confirmLabel = 'Ya, lanjutkan',
   cancelLabel = 'Batal',
@@ -36,6 +39,11 @@ export default function ConfirmDialog({
         onClick={(event) => event.stopPropagation()}
       >
         <h2 className="confirm-title">{title}</h2>
+        {banner && (
+          <p className="confirm-banner" role="status">
+            {banner}
+          </p>
+        )}
         <p className="confirm-message">{message}</p>
         <div className="confirm-actions">
           <button type="button" className="confirm-cancel" onClick={onCancel} disabled={busy} autoFocus>

@@ -98,7 +98,10 @@ export function finishTable(tableId, tableKey) {
 // Buat pesanan pelanggan (POST /api/orders, publik, tanpa login).
 // items: [{ menu_id, qty, note, variant_option_ids }]
 // tableKey adalah kode rahasia dari QR meja; backend menolak pesanan
-// kalau kodenya tidak cocok untuk meja itu.
+// kalau kodenya tidak cocok untuk meja itu. tableNumber (nomor meja
+// yang ditampilkan ke pelanggan) juga wajib: backend menolak kalau
+// nomor itu tidak sama dengan nomor meja dari tableId (guard anti
+// salah meja).
 export function newIdemKey() { return (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random()) }
 
 // Kunci anti-dobel persisten per jenis transaksi di sessionStorage:
@@ -125,10 +128,10 @@ export function clearIdemKey(kind) {
   delete idemMemory[kind]
   try { sessionStorage.removeItem(`salira:idem:${kind}`) } catch { /* abaikan */ }
 }
-export function createOrder({ tableId, tableKey, items, note = '', idemKey = '' }) {
+export function createOrder({ tableId, tableNumber, tableKey, items, note = '', idemKey = '' }) {
   return request('/api/orders', {
     method: 'POST',
-    body: JSON.stringify({ table_id: tableId, table_key: tableKey, items, note, idempotency_key: idemKey }),
+    body: JSON.stringify({ table_id: tableId, table_number: tableNumber, table_key: tableKey, items, note, idempotency_key: idemKey }),
   })
 }
 

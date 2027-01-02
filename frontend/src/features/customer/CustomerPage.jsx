@@ -586,15 +586,38 @@ export default function CustomerPage() {
     setCart((prev) => prev.filter((line) => line.key !== key))
   }
 
+  // Guard anti salah meja: sebelum popup kirim dibuka dan sekali lagi
+  // sebelum benar-benar kirim, baca ulang ?table=&key= dari URL saat
+  // ini dan cocokkan dengan meja yang terverifikasi saat halaman
+  // dibuka (verifiedTable + kode QR awal). URL bisa berubah tanpa
+  // halaman dimuat ulang (tombol Back, tab lama yang dibuka lagi) —
+  // kalau beda, pesanan DIBLOKIR (tidak dikirim ke meja mana pun) dan
+  // halaman dimuat ulang supaya yang tampil benar-benar meja di URL.
+  function guardTableUrl() {
+    if (!verifiedTable) return false
+    if (tableNumberFromUrl() === verifiedTable.number && tableKeyFromUrl() === tableKey) {
+      return true
+    }
+    setShowSendDialog(false)
+    setCheckoutError(
+      'Nomor meja di alamat halaman berubah dan tidak sama dengan meja yang sedang dibuka. ' +
+        'Pesanan tidak dikirim; halaman dimuat ulang, periksa nomor mejamu lalu pesan lagi.',
+    )
+    window.setTimeout(() => window.location.reload(), 1500)
+    return false
+  }
+
   async function checkout() {
     setShowSendDialog(false)
     if (!table || cart.length === 0 || checkingOut) return
+    if (!guardTableUrl()) return
     setCheckingOut(true)
     setCheckoutError('')
     setLastSuccess(null)
     try {
       const order = await createOrder({
         tableId: table.id,
+        tableNumber: table.number,
         tableKey,
         items: cart.map((line) => ({
           menu_id: line.menuId,
@@ -730,7 +753,9 @@ export default function CustomerPage() {
             type="button"
             className="checkout-button"
             disabled={checkingOut || maintenance}
-            onClick={() => setShowSendDialog(true)}
+            onClick={() => {
+              if (guardTableUrl()) setShowSendDialog(true)
+            }}
           >
             {maintenance ? 'Belum bisa memesan' : checkingOut ? 'Mengirim pesanan…' : `Kirim ke dapur · ${cartCount} item · ${formatYen(cartSubtotal)}`}
           </button>
@@ -1297,7 +1322,8 @@ export default function CustomerPage() {
       <ConfirmDialog
         open={showSendDialog}
         title="Kirim ke dapur?"
-        message={table ? `Meja ${table.number} · ${cartCount} item · total ${formatYen(cartSubtotal)}.\nSesudah terkirim kamu masih bisa batal gratis 60 detik selama dapur belum mulai masak.` : ''}
+        banner={table ? `MEJA ${table.number}` : ''}
+        message={table ? `${cartCount} item · total ${formatYen(cartSubtotal)}.\nPastikan kamu duduk di Meja ${table.number} — pesanan masuk ke tagihan meja itu.\nSesudah terkirim kamu masih bisa batal gratis 60 detik selama dapur belum mulai masak.` : ''}
         confirmLabel="Ya, kirim"
         cancelLabel="Batal"
         busy={checkingOut}
